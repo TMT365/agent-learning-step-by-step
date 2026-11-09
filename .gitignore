@@ -1,0 +1,10 @@
+# ignore .ipynb_checkpoints folds
+.ipynb_checkpoints/
+.virtual_documents/
+
+# ignore .env
+.env
+
+# ignore editor config
+.idea/
+.vscode/

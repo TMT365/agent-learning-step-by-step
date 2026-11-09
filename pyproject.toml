@@ -1,0 +1,2 @@
+[tool.ty.environment]
+python = "/home/tmt/anaconda3/envs/Agent/bin/python"
