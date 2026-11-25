@@ -1,6 +1,6 @@
 # ReAct Agent × function_call 模块对齐 —— 设计文档
 
-日期：2026-11-25　状态：**待用户评审**（v2，已按 `docs/function_call_architecture.md` 的实测结论修订）
+日期：2026-11-25　状态：**已通过评审**（v3，2026-11-25 用户确认；v2 已按 `docs/function_call_architecture.md` 的实测结论修订）
 涉及文件：`src/agent/agent.py`、`src/function_call/tool/models.py`、`src/function_call/tool/tools.py`、`src/function_call/tool/__init__.py`、`tests/*`
 
 ---
@@ -94,6 +94,8 @@ ERROR tests/test_search.py
 | 多工具线格式 | **多行 `Action:`**（每行一个调用） | 与既有 Thought/Action/Finish 线格式一致，模型输出稳定；解析器改动小 |
 | `Finish` 判定 | **采用你实测过的规则**（剥离空白后以 `Finish` 开头；是前缀则等下一 chunk） | 见 §6.2，比"必须紧跟 `[`"更稳 |
 | 载荷解码 | **采用你的规则**：以 `{` 开头按 JSON 解，否则裸字符串映射到第一个必填参数 | 见 §6.3，单参/多参工具都能用，模型可自由选格式 |
+| 提示词教哪种格式 | **只教 JSON**；裸字符串只作为代码层兼容兜底，不写进提示词 | 统一一种格式，输出更稳定、省 token、少出错 |
+| native 模式打印 | **要流式**（与 text 模式观感一致） | 需要额外实现 `tool_calls` 增量拼装，见 §8.1 |
 | 测试 | **一起改成新写法** | 回归网不能断；旧签名已与新模块不兼容 |
 
 ---
@@ -190,6 +192,9 @@ if self._state == "action":
 ### 6.3 载荷解码（采用你的规则）
 - 载荷以 `{` 开头 → 按 JSON 解（`json.JSONDecoder().raw_decode`），必须是对象
 - 否则 → 裸字符串，映射到该工具的**第一个必填参数**（用 `Arguments.required_params[0]`）
+
+> **提示词只教 JSON 格式**（§7.1），裸字符串只是代码层的兼容兜底，不出现在提示词里——
+> 模型只需产出一 种格式，解析器多留一条分支纯属防御性编程。
 
 需要一个新接口拿到某工具的 Arguments 实例：
 ```python
@@ -289,14 +294,50 @@ def think(self, chat_history, temperature: int = 0) -> str:
     """非流式，返回最终文本（修正 _think_filter）"""
 
 def chat(self, chat_history, tools=None) -> ChatCompletionMessage:
-    """非流式 + 带 tools 参数，返回整条 message（native 模式用，要拿 tool_calls）"""
+    """非流式 + 带 tools 参数，返回整条 message（native 模式备用路径）"""
+
+def chat_stream(self, chat_history, tools=None) -> Iterator[ChatCompletionChunk]:
+    """流式 + 带 tools 参数，yield 原始 chunk（native 模式用）"""
 ```
 - **`think_stream` 的签名从 `(response)` 改成 `(chat_history)`**：它自己发请求。
   这样 `FakeLLM.think_stream(chat_history)` 的约定和真实客户端一致，测试才不是"假绿"。
 - `_think_filter` 修正：返回**去掉 think 标签后的正文**，而不是 `match.group(1)`。
 - `_stream_with_think_filter` 保持现状（跨 chunk 标签断裂、尾部保留 7/8 字符）。
-- 重试逻辑抽成 `_with_retry(fn)`，三个方法共用：
+- 重试逻辑抽成 `_with_retry(fn)`，四个方法共用：
   `APIConnectionError` / `APITimeoutError` / `RateLimitError` 退避重试，其余异常直接放弃。
+
+#### 8.1.1 native 模式的流式与 `tool_calls` 增量拼装
+
+native 模式也要流式打印，所以传输层必须把 `tool_calls` 的增量分片拼回完整调用。
+OpenAI 兼容接口的流式分片里，`delta.tool_calls` 是一个**列表**，每项带 `index`：
+
+- `index` → 第几个工具调用（一次并行调用会有多项）
+- `delta.id` → 只在第一个分片出现
+- `delta.function.name` → 工具名，可能被拆成多个分片
+- `delta.function.arguments` → **JSON 文本片段**，必须按序拼接后再 `json.loads`
+
+累积逻辑（放在 `ReActAgent` 的 native 分支，或独立成 `ToolCallAccumulator`）：
+
+```python
+slots: dict[int, dict] = {}          # index → {"id": str, "name": str, "arguments": str}
+for chunk in client.chat_stream(ctx, tools=tool_manager.openai_tools):
+    delta = chunk.choices[0].delta
+    if getattr(delta, "content", None):
+        yield delta.content            # 文本增量 → 立即打印
+    for tc in getattr(delta, "tool_calls", None) or []:
+        slot = slots.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+        if getattr(tc, "id", None):
+            slot["id"] = tc.id
+        fn = getattr(tc, "function", None)
+        if fn is not None:
+            slot["name"] += fn.name or ""
+            slot["arguments"] += fn.arguments or ""
+# 分片拼完后再 json.loads(slot["arguments"])
+```
+
+两个坑：
+1. `fn.arguments` 可能是**半个 JSON**（如 `{"na` + `me":"北"}`）→ 只能在拼完之后解一次
+2. `slot["arguments"]` 为空字符串时（有些服务会这样）→ 视作 `{}`
 
 ### 8.2 协议层 `ReActSteamParser`（仅 text 模式使用）
 见 §6.2 / §6.4。改动：
@@ -350,11 +391,15 @@ text 模式:
     → 逐条追加 "Observation: {obs}" (role=user)
 
 native 模式:
-    message = client.chat(context, tools=tool_manager.openai_tools)
-    if not message.tool_calls:  → 返回 message.content
-    calls = [ToolCall(tc.function.name, json.loads(tc.function.arguments)) ...]
-    observations = bridge.execute_calls(calls)
-    → 追加 assistant{content:"", tool_calls:[...]} + 每个 tool{tool_call_id, content}
+    slots, text_parts = {}, []                    # §8.1.1 的增量拼装
+    for chunk in client.chat_stream(context, tools=tool_manager.openai_tools):
+        → 文本增量即时打印并进 text_parts；tool_calls 分片累积进 slots
+    if slots 非空:
+        calls = [ToolCall(slot["name"], json.loads(slot["arguments"] or "{}")) for slot in slots.values()]
+        observations = bridge.execute_calls(calls)
+        → 追加 assistant{content:"", tool_calls:[...]} + 每个 tool{tool_call_id, content}
+    else:
+        → 返回 "".join(text_parts)（最终答案）
 ```
 native 模式的两个坑（必须遵守）：
 1. `tool_calls` 消息进上下文时 `content` 用 **`""`，不能是 `None`**
@@ -400,7 +445,7 @@ native 模式的两个坑（必须遵守）：
 | 文件 | 改动 |
 | --- | --- |
 | `tests/test_function_call.py` | **要改一处**：第 220 行 `def search(q)` → `def search(param: dict)`（因为 `execute()` 已是单 dict 约定，你现在调用 `search({"q": "天气"})` 会 TypeError）。其余 14 例不动 |
-| `tests/test_react_agent.py` | `make_agent` 改新注册写法（`Args/Field` + 装饰器 + 单 dict 函数）；`FakeLLM.think_stream(chat_history)` 约定保持（客户端签名改了以后两边才一致）。新增：① 一轮两个工具 → 两条 Observation ② 参数非法 → `Observation: ERROR ...` ③ 「无法调用工具」的 Finish → 直接返回该答案 ④ native 模式 tool_calls → 执行 → 下一轮返回最终答案 ⑤ native 模式 assistant 消息 content 为 `""` 而非 `None` |
+| `tests/test_react_agent.py` | `make_agent` 改新注册写法（`Args/Field` + 装饰器 + 单 dict 函数）；`FakeLLM.think_stream(chat_history)` 约定保持（客户端签名改了以后两边才一致）。新增：① 一轮两个工具 → 两条 Observation ② 参数非法 → `Observation: ERROR ...` ③ 「无法调用工具」的 Finish → 直接返回该答案 ④ native 模式 tool_calls → 执行 → 下一轮返回最终答案 ⑤ native 模式 assistant 消息 content 为 `""` 而非 `None` ⑥ **native 流式：tool_calls 分片（工具名拆两片、arguments 拆两片）能拼回完整调用** |
 | `tests/test_react_parser.py` | 现有 7 例**必须保持绿**；新增：① 一轮两个 Action 都被收集 ② `Action: Finished my work` 不误判为 finish ③ `Action: search[{"query":"Finish plan"}]` 跨 chunk 不误判（回归你 §4.6 的实测） |
 | `tests/test_search.py` | monkeypatch 目标从 `src.agent` 改到 `src.function_call.tool.tools`（函数搬家导致） |
 | `tests/test_memory.py` | 不动 |
@@ -415,7 +460,7 @@ native 模式的两个坑（必须遵守）：
 | --- | --- | --- | --- |
 | 1 | 补 `tool_manager = ToolManager()`；删 `tools.py` 底部 print；`tool/__init__.py` 触发注册 | `tool/models.py`、`tool/tools.py`、`tool/__init__.py` | **4 个 collection error 消失**，能看到真实失败数 |
 | 2 | 修 `execute()` 契约相关的一处测试（`def search(param: dict)`） | `tests/test_function_call.py` | function_call 全绿 |
-| 3 | 传输层：`think_stream(chat_history)` 自发请求；修 `_think_filter`；抽 `_with_retry`；加 `chat(chat_history, tools)` | `agent.py:32-200` | 真实链路可跑 |
+| 3 | 传输层：`think_stream(chat_history)` 自发请求；修 `_think_filter`；抽 `_with_retry`；加 `chat(chat_history, tools)` + `chat_stream(chat_history, tools)` | `agent.py:32-200` | 真实链路可跑 |
 | 4 | 协议层：采用"以 Finish 开头"判据；新增 `after_action` 状态；`actions` 列表 | `agent.py:290-482` | parser 测试全绿 + 新增用例 |
 | 5 | 工具桥：`ToolCall` + `ToolBridge`；`ToolManager.get_arguments` | 新文件 / `tool/models.py` | — |
 | 6 | 业务层：`ReActAgent` 加 `tool_manager`/`mode` 形参；`run()` 分叉；`__init__`/`__main__` 同步；dir_name 修成 `memory` | `agent.py:483-699` | agent 测试全绿 |
@@ -426,13 +471,14 @@ native 模式的两个坑（必须遵守）：
 
 ---
 
-## 12. 待定项（实现时确认）
+## 12. 待定项（**已全部确认**）
 
-- **裸字符串载荷**：模型写 `Action: search[北京]`（不带 JSON）时映射到第一个必填参数。
-  要不要在提示词里也教这个？我倾向**只教 JSON**，裸字符串作为兼容兜底。
-- **native 模式是否要流式打印**：本设计默认不做。
-- **`ToolManager.unregister()`**：加不加（测试隔离用）。
-- **一轮多个工具的执行顺序**：顺序执行（不并行），Observation 按顺序追加。
+| 项 | 结论 |
+| --- | --- |
+| 裸字符串载荷要不要教给模型 | **不教**。提示词只教 JSON；裸字符串留在代码里做兜底（§6.3） |
+| native 模式要不要流式打印 | **要**。传输层加 `chat_stream` + `tool_calls` 增量拼装（§8.1.1） |
+| `ToolManager.unregister()` | **加**。单例注册表跨测试共享，需要能卸掉测试自己的假工具（§8.6） |
+| 一轮多个工具的执行顺序 | **顺序执行**（不并行），Observation 按顺序追加 |
 
 ---
 
