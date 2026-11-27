@@ -1,0 +1,159 @@
+# Golden Set —— AI Agent 离线评测集
+#
+# 每条 case 描述一次「用户输入 → 模型应该调哪些工具 → 工具返回什么 → 模型怎么回答」。
+# runner（evals/run_golden.py）用脚本化的假 LLM + 假工具回放，**不联网、不花钱、可重复**。
+#
+# 字段说明
+#   id              case 唯一标识
+#   desc            一句话说明这条 case 在测什么
+#   input           用户输入
+#   script          模型每一轮的动作，按顺序
+#                     - call:   {name, args}  模型发起一次工具调用
+#                       returns: 工具返回的对象（原生 dict/list）
+#                       error:   {type, message} 工具抛错（type 为异常类名）
+#                     - answer: 模型这一轮直接给出最终回答（文本）
+#   expect          判定条件（全部满足才算通过）
+#     calls            期望的工具调用序列（按顺序，全等）
+#     call_args        期望的参数（与 calls 一一对应，只校验列出的键）
+#     answer_contains  最终回答必须包含的片段
+#     answer_not_contains 最终回答不能包含的片段
+#     error_types      期望在 tool 消息里看到的错误类型（按出现顺序）
+#
+version: 1
+
+cases:
+  - id: fc_weather_beijing
+    desc: 天气查询的标准链路：先查坐标，再查天气，最后用工具结果作答
+    input: 北京现在天气怎么样？
+    script:
+      - call:
+          name: get_latitude_and_longitude
+          args: {name: Beijing}
+        returns:
+          latitude: 39.9042
+          longitude: 116.4074
+          name: Beijing
+          country: China
+      - call:
+          name: get_weather
+          args:
+            latitude: [39.9042]
+            longitude: [116.4074]
+            current: [temperature_2m]
+        returns:
+          - latitude: 39.90°N
+            longitude: 116.41°E
+            Current: {temperature_2m: "12.3 °C"}
+      - answer: 北京现在气温约 12.3 ℃，出门可以穿件外套。
+    expect:
+      calls: [get_latitude_and_longitude, get_weather]
+      call_args:
+        - {name: Beijing}
+        - {latitude: [39.9042], longitude: [116.4074], current: [temperature_2m]}
+      answer_contains: ["12.3"]
+
+  - id: fc_geo_only
+    desc: 只问坐标时不要多调天气工具（工具选择的最小化）
+    input: 北京的经纬度是多少？
+    script:
+      - call:
+          name: get_latitude_and_longitude
+          args: {name: Beijing}
+        returns:
+          latitude: 39.9042
+          longitude: 116.4074
+          name: Beijing
+          country: China
+      - answer: 北京的经纬度约为北纬 39.90、东经 116.41。
+    expect:
+      calls: [get_latitude_and_longitude]
+      answer_contains: ["116.41"]
+
+  - id: fc_search
+    desc: 问模型不知道的实时信息时应当去搜索，答案要来自工具返回
+    input: 英伟达最新股价是多少？
+    script:
+      - call:
+          name: search
+          args: {query: NVIDIA stock price}
+        returns:
+          query: NVIDIA stock price
+          answer: NVIDIA (NVDA) trades at $171.32 as of today.
+      - answer: 英伟达（NVDA）当前股价约为 171.32 美元。
+    expect:
+      calls: [search]
+      call_args:
+        - {query: NVIDIA stock price}
+      answer_contains: ["171.32"]
+
+  - id: fc_tool_not_found_recovery
+    desc: 模型调了不存在的工具时，agent 要把 tool_not_found 回喂给模型，模型应改调正确的工具
+    input: 查一下上海的天气
+    script:
+      - call:
+          name: get_weather_by_city
+          args: {city: Shanghai}
+        returns: {}
+      - call:
+          name: get_latitude_and_longitude
+          args: {name: Shanghai}
+        returns:
+          latitude: 31.2304
+          longitude: 121.4737
+          name: Shanghai
+          country: China
+      - answer: 上海的坐标是北纬 31.23、东经 121.47。
+    expect:
+      calls: [get_weather_by_city, get_latitude_and_longitude]
+      error_types: [tool_not_found]
+      answer_contains: ["121.47"]
+
+  - id: fc_invalid_arguments_recovery
+    desc: 参数缺字段时，agent 要把 invalid_arguments 回喂给模型，模型补齐参数后重试
+    input: 查一下深圳现在的天气
+    script:
+      - call:
+          name: get_weather
+          args:
+            latitude: [22.5431]
+            longitude: [114.0579]
+        returns: {}
+      - call:
+          name: get_weather
+          args:
+            latitude: [22.5431]
+            longitude: [114.0579]
+            current: [temperature_2m]
+        returns:
+          - Current: {temperature_2m: "27.5 °C"}
+      - answer: 深圳现在气温约 27.5 ℃。
+    expect:
+      calls: [get_weather, get_weather]
+      error_types: [invalid_arguments]
+      answer_contains: ["27.5"]
+
+  - id: fc_tool_execution_failure
+    desc: 工具自己挂了（网络/接口错误）时，错误类型必须是 tool_execution_failed，模型不得编造数据
+    input: 帮我查一下北京的天气
+    script:
+      - call:
+          name: get_latitude_and_longitude
+          args: {name: Beijing}
+        error:
+          type: RuntimeError
+          message: "Geocoding API 调用失败: connection reset"
+      - answer: 抱歉，查询经纬度时接口出错了，暂时拿不到北京的天气数据。
+    expect:
+      calls: [get_latitude_and_longitude]
+      error_types: [tool_execution_failed]
+      answer_contains: ["抱歉"]
+      answer_not_contains: ["39.90"]
+
+  - id: fc_no_tool_needed
+    desc: 负样本：普通知识问答不该调用任何工具
+    input: 用一句话解释什么是递归。
+    script:
+      - answer: 递归就是函数自己调用自己，直到满足终止条件为止。
+    expect:
+      calls: []
+      answer_contains: ["递归"]
