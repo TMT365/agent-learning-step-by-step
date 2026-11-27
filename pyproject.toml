@@ -1,2 +1,10 @@
 [tool.ty.environment]
 python = "/home/tmt/anaconda3/envs/Agent/bin/python"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+# 自动附加参数，等价于每次都带上 -s
+addopts = "-s -v"
+# 让 pytest 能找到 src 源码包（非常关键，解决导入报错）
+pythonpath = ["src"]
