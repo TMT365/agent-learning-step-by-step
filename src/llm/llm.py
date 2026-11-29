@@ -7,8 +7,9 @@ from openai import OpenAI
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 from openai.types.chat import ChatCompletionMessageParam
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
-from typing import Generator, Iterable, Iterator, Tuple,Any
+from typing import Callable, Generator, Iterable, Iterator, Tuple,Any
 from openai import Stream
+from src.core.events import EventType
 from src.function_call.tool import tool_manager
 
 MODEL_ID = os.environ.get("MODEL_ID")
@@ -18,13 +19,17 @@ BASE_URL = os.environ.get("BASE_URL")
 think_pattern = re.compile(r"<think>(.*?)</think>")
 
 class LLM:
-    def __init__(self,model : str = "", api_key : str = "", base_url : str = "", timeout : int = 60, max_retries=3):
+    def __init__(self,model : str = "", api_key : str = "", base_url : str = "", timeout : int = 60, max_retries=3,
+                 event_sink: Callable[[Any], None] | None = None):
         self.model = model or MODEL_ID
         self.api_key = api_key or API_KEY
         self.base_url = base_url or BASE_URL
         self.timeout = timeout
         # 网络抖动 / 限流这类"可重试"的错误，重试几次
         self.max_retries = max_retries
+
+        # UI 事件出口（可选）。不传就是 None —— LLM 层保持可独立使用。
+        self._event_sink = event_sink
 
         # 传输层收集到的内容：思考过程
         self.thinking_content = ""
@@ -40,6 +45,13 @@ class LLM:
         # initialize the openai client, client 只负责搭建信息传输通道————“修路”，并不负责具体的那个模型对话
         self.client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=self.timeout)
 
+    def _notify(self, event_type: EventType, text: str = "", **meta) -> None:
+        """发一条 UI 事件（没有 sink 时静默）。"""
+        if self._event_sink is None:
+            return
+        from src.core.events import AgentEvent
+        self._event_sink(AgentEvent(type=event_type, text=text, meta=meta))
+
 
     def think(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0) -> str:
 
@@ -47,7 +59,7 @@ class LLM:
 
     def think_stream(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0) -> Iterator[str]:
 
-        print(f"🧠 正在调用 {self.model} 模型...")
+        self._notify(EventType.STATUS, f"正在调用 {self.model} 模型...", model=self.model)
 
         self.thinking_content = ""
         self.final_content = ""
@@ -72,13 +84,13 @@ class LLM:
                 # 网络抖动、限流、超时：重试是有意义的，退避一下再来
                 attempt += 1
                 if attempt > self.max_retries:
-                    print(f"❌ 调用LLM API失败(已重试 {self.max_retries} 次): {e}")
+                    self._notify(EventType.ERROR, f"调用LLM API失败(已重试 {self.max_retries} 次): {e}")
                     return ""
-                print(f"⚠️ 调用LLM API出错({type(e).__name__})，{1.5 * attempt:.1f}s 后重试...")
+                self._notify(EventType.NOTICE, f"调用LLM API出错({type(e).__name__})，{1.5 * attempt:.1f}s 后重试...")
                 time.sleep(1.5 * attempt)
             except Exception as e:
                 # 其它错误（鉴权失败、参数不合法等）重试也没用，直接放弃
-                print(f"❌ 调用LLM API时发生错误: {e}")
+                self._notify(EventType.ERROR, f"调用LLM API时发生错误: {e}")
                 return ""
 
 
@@ -205,4 +217,3 @@ class LLM:
 
             if call.function and call.function.arguments:
                 buf["function"]["arguments"] += call.function.arguments
-                print(buf["function"]["arguments"])

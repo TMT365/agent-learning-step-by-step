@@ -1,3 +1,13 @@
 langchain==1.4.9
 langchain-openai==1.7.4
 python-dotenv==1.2.4
+
+# 终端界面美化（src/ui/ 基于 Rich）
+rich>=13.0
+
+# 交互循环的输入组件（src/cli/app.py）
+prompt-toolkit>=3.0
+
+# 可选：未来若切换到 Textual 实现，取消下面这行的注释即可。
+# agent / cli 层无需改动 —— 只需新增一个实现 Renderer 接口的 TextualRenderer。
+# textual>=0.60

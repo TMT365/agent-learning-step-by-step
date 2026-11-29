@@ -1,15 +1,24 @@
 """
 function call mode
 run command:
-    python -m src.agent.fun_call
+    python -m src.cli.fun_call_app
 """
+from src.core.events import (
+    META_ARGUMENTS,
+    META_DURATION_MS,
+    META_ERROR_KIND,
+    META_OK,
+    META_STEP,
+    META_TOOL_NAME,
+    EventType,
+)
 from src.llm import LLM
 from src.function_call.tool import tool_manager, ToolError
-from prompt_toolkit import prompt
-from .base import Agent
+from .base import Agent, EventSink
 from src.memory import ShortTermMemory
 from typing import Any
 import json
+import time
 
 SYSTEM_PROMPT = """
 你是一个能力出众的 AI 助手。你可以通过调用提供的工具（Tools）来协助用户解决问题。
@@ -34,12 +43,27 @@ SYSTEM_PROMPT = """
 - 返回内容为纯文本中文，不要使用 Markdown 格式（如加粗 **、标题 # 等），直接输出自然语言。
 """
 
+def _extract_error_kind(answer: str) -> str | None:
+    """从工具结果 JSON 里抠出错误类型（没有错误就返回 None）。"""
+    try:
+        payload = json.loads(answer)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    error = payload.get("error")
+    if not isinstance(error, dict):
+        return None
+    kind = error.get("type")
+    return str(kind) if kind else None
+
 class FunctionCall(Agent):
     """
     FunctionCall class, inherits from Agent.
     """
-    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3,history_turns: int = 10):
-        super().__init__(llm,max_steps,max_retry_count,history_turns)
+    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3,history_turns: int = 10,
+                 event_sink: EventSink | None = None):
+        super().__init__(llm,max_steps,max_retry_count,history_turns,event_sink)
         # 获取历史会话 dict 对象
         history_memory = self._format_history(self._history)
         # 初始化该类的系统提示词
@@ -58,14 +82,16 @@ class FunctionCall(Agent):
         failure_count = 0 # 记录模型连续失败的次数，防止模型一直无效调用
         self._context.add_message({"role" : "user", "content" : question})
 
+        self._notify(EventType.USER_INPUT, question)
+
         for i in range(self._max_steps): # 控制一个问题 LLM 不能超过这个步数的调用
             # 调用 LLM 的 think_stream
-            llm_output = self._run_llm_turn()
+            llm_output = self._run_llm_turn(step=i + 1)
 
             if not llm_output and not self._llm.tools_call:
                 failure_count += 1
                 if failure_count > self._max_retry_count:
-                    print("\n[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
+                    self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
                     break
                 continue
 
@@ -81,31 +107,51 @@ class FunctionCall(Agent):
                     func_id = call["id"]
 
                     # 统一出口：成功 → 工具结果 JSON；失败 → 结构化 error JSON
+                    started = time.perf_counter()
                     answer, ok = self._invoke_tool(function_name, args)
+                    duration_ms = (time.perf_counter() - started) * 1000
 
                     if ok:
                         failure_count = 0
                     else:
                         failure_count += 1
 
-                    print(f"\n调用结果: \n{answer}")
+                    # 工具调用卡：先发「开始调用」，再发「结果」，UI 用同一张卡刷新
+                    stream_id = f"tool:{function_name}:{i}"
+                    self._notify(
+                        EventType.TOOL_CALL, "", stream_id=stream_id,
+                        tool_name=function_name, arguments=args,
+                    )
+                    error_kind = _extract_error_kind(answer)
+                    self._notify(
+                        EventType.TOOL_RESULT, answer, stream_id=stream_id, final=True,
+                        tool_name=function_name, ok=ok, duration_ms=duration_ms,
+                        **({"error_kind": error_kind} if error_kind else {}),
+                    )
+
                     # answer 本身就是 JSON 文本，**不能再 dumps 一次**，
                     # 否则模型收到的是「JSON 的 JSON」（双重编码）。
                     self._context.add_message({"role": "tool", "tool_call_id": func_id, "content": answer})
 
-                print("\n本次所有工具执行完毕")
+                self._notify(EventType.NOTICE, "本次所有工具执行完毕")
 
                 if failure_count > self._max_retry_count:
-                    print("\n[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
+                    self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
                     break
 
             if llm_output and not self._llm.tools_call:
                 self._context.add_message({"role" : "assistant", "content" : llm_output})
+                # 终结这条流式答案：复用同一个 stream_id，UI 才能把它固化成一块，
+                # 而不是把已经显示过的内容再追加一遍。
+                self._notify(
+                    EventType.ANSWER, llm_output,
+                    stream_id=f"answer:{i + 1}", final=True,
+                )
                 self._save_to_long_memory(question, llm_output)
                 return llm_output
 
         # 循环结束
-        print("已达到最大步数，流程终止。")
+        self._notify(EventType.NOTICE, "已达到最大步数，流程终止。")
         return ""
 
     def _invoke_tool(self, function_name: str, raw_args: Any) -> tuple[str, bool]:
@@ -139,44 +185,26 @@ class FunctionCall(Agent):
                 ensure_ascii=False,
             ), False
 
-    def _run_llm_turn(self) -> str :
+    def _run_llm_turn(self, step: int = 1) -> str :
         """
         这里对模型的 think_stream 结果进行整理输出，输出 llm_output
+
+        输出改成流式事件：每收到一片就发一个带 stream_id 的事件，
+        UI 层把同一 stream_id 的分片归并到一块原地刷新。
         """
         pieces: list[str] = []
+        stream_id = f"answer:{step}"
 
         for piece in self._llm.think_stream(self._context.context):
             pieces.append(piece)
-            print(piece,end="")
+            self._notify(EventType.ANSWER, piece, stream_id=stream_id, step=step)
 
-        print()
         return "".join(pieces).strip()
 
 
-if __name__ == "__main__":
-    try:
-
-        llm_client = LLM()
-        agent = FunctionCall(llm_client, 15)
-
-        # print(tool_manager.to_json())
-
-        print("--- 调用LLM ---")
-
-        # 多轮对话
-        while 1:
-            # 原生的input()是默认以字节流输入的，对于中文这种多字节的编码，在删除时必须按2次backspace，使用这个工具可以完美避免
-            user_input = prompt("请输入本次对话内容：(输入 q 退出)：").strip()
-
-            if user_input.lower() in ["exit", "quit","q"]:
-                print("GoodBye!")
-                break
-
-            if user_input.lower() == "clear":
-                agent.clear()
-                continue
-
-            agent.run(user_input)
-
-    except Exception as e:
-        print(e)
+# ---------------------------------------------------------------------------
+# 交互式入口已迁移到 src/cli/fun_call_app.py（组合根）。
+# 交互循环只在 CLI 层维护一份（src/cli/app.py 提供通用实现），
+# 业务层不负责终端交互 —— 这样 agent 才能当普通库被复用。
+# 运行方式：python -m src.cli.fun_call_app
+# ---------------------------------------------------------------------------
