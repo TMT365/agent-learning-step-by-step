@@ -8,9 +8,9 @@
     - 不做任何 IO
 
 为什么放在 src/core 而不是 src/ui：
-    业务层（src/agent）要 import 它，展示层（src/ui）也要 import 它。
-    放在任何一个有业务含义的包里，都会让另一侧形成「跨层依赖」。
-    src/core 是中立层，agent 和 ui 都只依赖它，彼此互不依赖。
+    - 业务层（src/agent）要 import 它，展示层（src/ui）也要 import 它。
+    - 放在任何一个有业务含义的包里，都会让另一侧形成「跨层依赖」。
+    - src/core 是中立层，agent 和 ui 都只依赖它，彼此互不依赖。
 
 **加新事件类型时的规矩**：
     1. 在 EventType 里加一个枚举成员；
@@ -20,11 +20,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class EventType(str, Enum):
+class EventType(StrEnum):
     """Agent 在一次问答过程中可能发出的事件种类。
 
     用 ``str`` 继承是刻意的：事件要能直接 json.dumps 给日志/遥测用，
