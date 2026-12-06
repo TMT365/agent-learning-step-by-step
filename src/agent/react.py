@@ -256,7 +256,7 @@ class ReActSteamParser:
         allow_bare=True 时，额外允许"裸 Finish"（后面什么都没有）：
             这种写法只有在**已经确定这一行就是 Action 行**时才安全
             （见 action 状态：那里 "Action:" 前缀已经被消费掉了，
-              剩下的内容以 "Finish" 开头就一定是协议标记）。
+            剩下的内容以 "Finish" 开头就一定是协议标记）。
             seek / thought 状态下不能用 —— 思考里可能有 "Finished"、
             "我要 Finish 一下" 这类自然语言，误判会把思考截断，
             甚至把后半截当成答案显示出来。
@@ -365,8 +365,14 @@ class ReActAgent(Agent):
     -
     """
 
+    _MAPPING = {
+        "thought": (EventType.THOUGHT, "thought"),
+        "action": (EventType.ACTION, "action"),
+        "answer": (EventType.ANSWER, "answer"),
+    }
+
     def __init__(self, client: LLM, max_steps: int = 5,max_retry_count: int = 3, history_turns: int = 10,
-                 event_sink: EventSink | None = None):
+            event_sink: EventSink | None = None):
 
         super().__init__(client,max_steps,max_retry_count,history_turns,event_sink)
 
@@ -537,17 +543,17 @@ class ReActAgent(Agent):
 
         模型在 text 模式下的写法非常不统一，实测见过这几种：
 
-          1. JSON 对象   → get_latitude_and_longitude[{"name": "Beijing"}]
-          2. 裸字符串    → get_latitude_and_longitude[Beijing]
-          3. key: value  → get_latitude_and_longitude[name: Beijing]      ← 最高频的错误写法
-          4. 多参数      → get_weather[latitude: 39.9, longitude: 116.4]
+            1. JSON 对象   → get_latitude_and_longitude[{"name": "Beijing"}]
+            2. 裸字符串    → get_latitude_and_longitude[Beijing]
+            3. key: value  → get_latitude_and_longitude[name: Beijing]      ← 最高频的错误写法
+            4. 多参数      → get_weather[latitude: 39.9, longitude: 116.4]
 
         第 3 种以前会被当成"裸字符串"，于是 "name: Beijing" 整个塞进第一个必填参数，
         变成 {"name": "name: Beijing"}，工具查不到地点直接抛 LookupError。
         症状是模型反复重试、终端看着像卡死。
 
         所以这里按「宽容解析」的思路逐级降级：
-          JSON → key:value 对 → 裸字符串。
+        JSON → key:value 对 → 裸字符串。
         降级到裸字符串时依赖 ToolManager.get_arguments()，
         所以两者必须成对存在。
         """
@@ -786,7 +792,7 @@ class ReActAgent(Agent):
         # 本轮出现过的流式段落（kind -> 累积文本）
         segments: dict[str, str] = {}
 
-        for piece in self._llm.think_stream(self._context.context):
+        for piece in self._llm.think_stream(self._context.context,temperature=0.5,tools_call_option=False):
             pieces.append(piece)
             for kind, text in parser.feed(piece):
                 segments[kind] = segments.get(kind, "") + text
@@ -846,12 +852,8 @@ class ReActAgent(Agent):
         final=True 表示「这一段到此结束」—— UI 会把它固化成历史内容，
         而不是继续留在原地刷新。
         """
-        mapping = {
-            "thought": (EventType.THOUGHT, "thought"),
-            "action": (EventType.ACTION, "action"),
-            "answer": (EventType.ANSWER, "answer"),
-        }
-        target = mapping.get(kind)
+
+        target = self._MAPPING.get(kind)
         if target is None:
             return
         event_type, stream_key = target
