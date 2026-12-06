@@ -109,8 +109,7 @@ class NullRenderer(Renderer):
 class RecordingRenderer(Renderer):
     """把收到的事件记下来的渲染器（测试用）。
 
-    它同时是一个「可断言的事件收集器」，让测试可以验证业务层
-    到底发出了哪些事件、顺序如何、stream_id 是否正确归并。
+    它同时是一个「可断言的事件收集器」，让测试可以验证业务层到底发出了哪些事件、顺序如何、stream_id 是否正确归并。
     """
 
     def __init__(self) -> None:

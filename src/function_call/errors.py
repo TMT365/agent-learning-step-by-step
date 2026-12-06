@@ -8,8 +8,7 @@
     - invalid_arguments    → 模型参数写错了，应该改参数
     - tool_execution_failed→ 工具/网络自己的问题，重试或换策略
 
-上层（agent 层）捕获 ToolError 后，统一按 {"error": {"type": ..., "message": ...}}
-的 JSON 结构回喂给模型。
+上层（agent 层）捕获 ToolError 后，统一按 {"error": {"type": ..., "message": ...}}的 JSON 结构回喂给模型。
 """
 
 

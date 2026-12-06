@@ -544,6 +544,7 @@ feed("Action: Finish[最终")
 
 | 文档 | 内容 |
 |---|---|
+| [`docs/development-guide.md`](docs/development-guide.md) | **开发流程与编码规范**：从接到需求到提交的六个阶段、三条分层铁律、测试规范、提交前自检清单 |
 | [`docs/tui-design.md`](docs/tui-design.md) | 界面层完整设计：选型对比、分层理由、事件语义、五轮修复的根因与验证、DoD |
 | [`evals/README.md`](evals/README.md) | 金标准集怎么用、怎么加 case |
 | [`docs/git-commit-message-guide.md`](docs/git-commit-message-guide.md) | 提交信息规范 |

@@ -9,8 +9,7 @@ from src.memory import ShortTermMemory, LongTermMemory
 EventSink = Callable[[AgentEvent], None]
 
 class Agent:
-    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3,history_turns: int = 10,
-                 event_sink: EventSink | None = None):
+    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3,history_turns: int = 10,event_sink: EventSink | None = None):
         self._llm = llm
         self._max_steps = max_steps
         self._max_retry_count = max_retry_count

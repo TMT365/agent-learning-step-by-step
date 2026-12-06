@@ -3,9 +3,9 @@
 
 这是本期的默认展示实现。职责边界：
 
-    Renderer（接口）   —— 定义「能做什么」
-    ChatView（会话视图）—— 定义「怎么组织内容」
-    RichRenderer        —— 定义「用哪个 Console、什么时候 start/stop」
+    - Renderer（接口）   —— 定义「能做什么」
+    - ChatView（会话视图）—— 定义「怎么组织内容」
+    - RichRenderer        —— 定义「用哪个 Console、什么时候 start/stop」
 
 可插拔性：想换成 Textual，只需要写一个同样实现 Renderer 的类，
 agent 层和 CLI 层都不用动。

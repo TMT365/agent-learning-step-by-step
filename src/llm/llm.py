@@ -1,4 +1,4 @@
-import os,re,time,json
+import os,re,time
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -19,8 +19,7 @@ BASE_URL = os.environ.get("BASE_URL")
 think_pattern = re.compile(r"<think>(.*?)</think>")
 
 class LLM:
-    def __init__(self,model : str = "", api_key : str = "", base_url : str = "", timeout : int = 60, max_retries=3,
-                 event_sink: Callable[[Any], None] | None = None):
+    def __init__(self,model : str = "", api_key : str = "", base_url : str = "", timeout : int = 60, max_retries=3, event_sink: Callable[[Any], None] | None = None):
         self.model = model or MODEL_ID
         self.api_key = api_key or API_KEY
         self.base_url = base_url or BASE_URL

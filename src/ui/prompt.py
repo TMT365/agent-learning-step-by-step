@@ -2,8 +2,7 @@
 **输入框**：终端里的「输入你的问题」区域。
 
 为什么单独一个模块：
-    输入框是 UI 层的事（怎么画、怎么读），但它必须和 Live 动态区
-    协调好 —— 两者同时占用终端光标时会互相打架。
+    输入框是 UI 层的事（怎么画、怎么读），但它必须和 Live 动态区协调好 —— 两者同时占用终端光标时会互相打架。
 
 核心问题（实测踩过的坑）：
     Rich 的 ``Live`` 会在终端底部占一块动态区域，并且每 1/12 秒重画一次。
@@ -12,8 +11,8 @@
     表现就是「输入的字符看不见，按回车才一次性出现」。
 
     解决办法分两层：
-      1. 调用方（ChatApp）在读输入前 renderer.pause()，读完 resume()；
-      2. 输入框本身在读输入期间**不启动任何 Live**，只画静态内容。
+        1. 调用方（ChatApp）在读输入前 renderer.pause()，读完 resume()；
+        2. 输入框本身在读输入期间**不启动任何 Live**，只画静态内容。
 
 输入框的视觉结构（**内容真的在框里面**）::
 
@@ -25,8 +24,8 @@
     关键在于**谁来画**。
 
     · 如果让 Rich 画边框、prompt_toolkit 画输入行 —— 两者是**两次独立渲染**，
-      prompt_toolkit 不知道边框的存在，它画的内容必然落在边框**外面**
-      （这是早期版本的 bug：框是空的，`> hello` 出现在框下面一行）。
+        prompt_toolkit 不知道边框的存在，它画的内容必然落在边框**外面**
+        这是早期版本的 bug：框是空的，`> hello` 出现在框下面一行）。
     · 要让文本进框，必须让**同一个渲染器**同时画边框和文本。
 
     所以用 prompt_toolkit 自己的布局系统：``PromptSession(show_frame=True)``
@@ -35,9 +34,8 @@
     （方向键、Home/End、Ctrl-A/E、删除、粘贴、上下箭头翻历史）。
 
     但它自带的 ``Frame`` 有两个视觉问题，需要替换掉：
-      1. 直角边框（┌ ┐ └ ┘），与 Rich 的圆角风格（╭ ╮ ╰ ╯）不一致；
-      2. 标题两侧硬编码竖线 ``|``，渲染成 ``╭──| 输入 |──╮``，
-         而 Rich 的 Panel 是 ``╭─ 输入 ──╮``（标题左对齐、无竖线）。
+        1. 直角边框（┌ ┐ └ ┘），与 Rich 的圆角风格（╭ ╮ ╰ ╯）不一致；
+        2. 标题两侧硬编码竖线 ``|``，渲染成 ``╭──| 输入 |──╮``，而 Rich 的 Panel 是 ``╭─ 输入 ──╮``（标题左对齐、无竖线）。
 
     因此本模块自己实现了 ``_RichFrame``，并在 ``_TitledSession`` 里
     把 prompt_toolkit 内置的边框替换成它。
@@ -155,6 +153,7 @@ class _RichFrame:
 
         self.container = HSplit([top, middle, bottom], style=style)
 
+    # 这是一个魔法方法。prompt_toolkit 认这个暗号。只要你实现了它，它就会把你当成一个合法的 UI 组件。
     def __pt_container__(self) -> Any:
         return self.container
 
@@ -167,14 +166,10 @@ class _RichFrame:
 class _TitledSession(PromptSession):
     """在 prompt_toolkit 的输入框上套一个我们自己的（带标题的）边框。
 
-    做法：``show_frame=True`` 时 prompt_toolkit 已经把输入区包进
-    ``ConditionalContainer(content=<Frame 的内部 HSplit>)``。我们在布局建好之后
-    把那个内部 HSplit 换成 ``_RichFrame``，并把真正的输入区（中间的
-    ``DynamicContainer``）作为它的 body —— 否则会出现**双层边框**。
+    做法：``show_frame=True`` 时 prompt_toolkit 已经把输入区包进``ConditionalContainer(content=<Frame 的内部 HSplit>)``。我们在布局建好之后把那个内部 HSplit 换成 ``_RichFrame``，并把真正的输入区（中间的``DynamicContainer``）作为它的 body —— 否则会出现**双层边框**。
 
     为什么在 ``_create_layout`` 里做，而不是直接传参数：
-        ``PromptSession`` 没有暴露“自定义边框”的入口。``_create_layout``
-        是唯一的钩子，且返回值是公开的 Layout 对象，改它比猴子补丁安全。
+        ``PromptSession`` 没有暴露“自定义边框”的入口。``_create_layout``是唯一的钩子，且返回值是公开的 Layout 对象，改它比猴子补丁安全。
 
     失败容忍：任何一步不符合预期就原样返回 super() 的结果 ——
     最坏情况是没有标题的方角边框（``show_frame=True`` 的原生效果），
@@ -219,19 +214,19 @@ class _TitledSession(PromptSession):
 class InputBox:
     """终端输入框。
 
-    它**不持有** Live —— 由调用方（ChatApp）在读输入前后负责
-    停止 / 启动 Live。这样职责边界清楚：输入框只管「问一句、拿到答案」。
+    它**不持有** Live —— 由调用方（ChatApp）在读输入前后负责停止 / 启动 Live。这样职责边界清楚：输入框只管「问一句、拿到答案」。
 
-    交互模式下它是**常驻**的：一次创建、反复 ``ask()``，
-    所以 prompt_toolkit 的编辑历史能跨轮保留。
+    交互模式下它是**常驻**的：一次创建、反复 ``ask()``，所以 prompt_toolkit 的编辑历史能跨轮保留。
     """
 
     console: Console | None = None
     prompt_text: str = CARET
     title: str = BOX_TITLE
+    # init=False 这是 @dataclass 的专属语法。意思是：“这俩变量是我内部自己用的，你在实例化 InputBox 的时候千万不要通过参数把它们传进来”
     _console: Console = field(init=False, repr=False)
     _session: PromptSession | None = field(init=False, default=None, repr=False)
 
+    # 魔法方法，在__init__执行之后执行的逻辑
     def __post_init__(self) -> None:
         self._console = self.console or get_console()
 
@@ -240,8 +235,7 @@ class InputBox:
     def _ensure_session(self) -> PromptSession | None:
         """懒创建 prompt_toolkit 会话。
 
-        会话要**复用**（同一个 InputBox 实例上只建一次），
-        因为它同时持有编辑历史和剪贴板缓冲区 —— 每轮重建会丢掉历史。
+        会话要**复用**（同一个 InputBox 实例上只建一次），因为它同时持有编辑历史和剪贴板缓冲区 —— 每轮重建会丢掉历史。
         """
         if self._session is None:
             try:
