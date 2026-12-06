@@ -61,8 +61,7 @@ class FunctionCall(Agent):
     """
     FunctionCall class, inherits from Agent.
     """
-    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3,history_turns: int = 10,
-                 event_sink: EventSink | None = None):
+    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3,history_turns: int = 10,event_sink: EventSink | None = None):
         super().__init__(llm,max_steps,max_retry_count,history_turns,event_sink)
         # 获取历史会话 dict 对象
         history_memory = self._format_history(self._history)
@@ -158,11 +157,11 @@ class FunctionCall(Agent):
         """调用一个工具，返回 (回喂给模型的 JSON 文本, 是否成功)。
 
         错误分类（决定模型下一次该改什么）：
-          - invalid_json          → 模型给的 arguments 不是合法 JSON
-          - tool_not_found       → 模型写了不存在的工具名
-          - invalid_arguments    → 模型参数没通过 schema 校验
-          - tool_execution_failed→ 工具/网络自己挂了
-          - unexpected_error     → 其余未预期异常
+            - invalid_json          → 模型给的 arguments 不是合法 JSON
+            - tool_not_found       → 模型写了不存在的工具名
+            - invalid_arguments    → 模型参数没通过 schema 校验
+            - tool_execution_failed→ 工具/网络自己挂了
+            - unexpected_error     → 其余未预期异常
         """
         try:
             payload = json.loads(raw_args) if isinstance(raw_args, str) else raw_args

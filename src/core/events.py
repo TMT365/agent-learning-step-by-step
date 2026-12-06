@@ -8,9 +8,9 @@
     - 不做任何 IO
 
 为什么放在 src/core 而不是 src/ui：
-    业务层（src/agent）要 import 它，展示层（src/ui）也要 import 它。
-    放在任何一个有业务含义的包里，都会让另一侧形成「跨层依赖」。
-    src/core 是中立层，agent 和 ui 都只依赖它，彼此互不依赖。
+    - 业务层（src/agent）要 import 它，展示层（src/ui）也要 import 它。
+    - 放在任何一个有业务含义的包里，都会让另一侧形成「跨层依赖」。
+    - src/core 是中立层，agent 和 ui 都只依赖它，彼此互不依赖。
 
 **加新事件类型时的规矩**：
     1. 在 EventType 里加一个枚举成员；
@@ -20,11 +20,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class EventType(str, Enum):
+class EventType(StrEnum):
     """Agent 在一次问答过程中可能发出的事件种类。
 
     用 ``str`` 继承是刻意的：事件要能直接 json.dumps 给日志/遥测用，
@@ -95,17 +95,13 @@ META_TITLE = "title"
 
 @dataclass(slots=True)
 class AgentEvent:
-    """Agent 发出的一条事件。
+    """Agent 发出的一条事件。是用来专门处理 Agent 的输出信息的。根据不同的输出信息给其构造成不同的 AgentEvent 类型。
 
     **流式分片怎么归并**：
-        LLM 是流式返回的，同一段内容（思考 / 答案）会被切成很多小片。
-        属于同一段的片共享同一个 ``stream_id``，UI 层据此把它们归并到
-        同一个渲染块里原地更新，而不是刷出一堆重复行。
+        LLM 是流式返回的，同一段内容（思考 / 答案）会被切成很多小片。属于同一段的片共享同一个 ``stream_id``，UI 层据此把它们归并到同一个渲染块里原地更新，而不是刷出一堆重复行。
 
     **meta 为什么不加字段而是字典**：
-        每种事件要带的附加信息都不同（工具名、耗时、错误类型…）。
-        加字段会让事件类无限膨胀；用字典则由各层自己约定键名。
-        新增事件类型时通常不需要动这个类。
+        每种事件要带的附加信息都不同（工具名、耗时、错误类型…）。加字段会让事件类无限膨胀；用字典则由各层自己约定键名。新增事件类型时通常不需要动这个类。
     """
 
     type: EventType
