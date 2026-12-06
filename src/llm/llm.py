@@ -7,7 +7,7 @@ from openai import OpenAI
 from openai import APIConnectionError, APITimeoutError, RateLimitError
 from openai.types.chat import ChatCompletionMessageParam
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
-from typing import Callable, Generator, Iterable, Iterator, Tuple,Any
+from typing import Callable, Generator, Iterable, Iterator,Any
 from openai import Stream
 from src.core.events import EventType
 from src.function_call.tool import tool_manager
@@ -19,7 +19,8 @@ BASE_URL = os.environ.get("BASE_URL")
 think_pattern = re.compile(r"<think>(.*?)</think>")
 
 class LLM:
-    def __init__(self,model : str = "", api_key : str = "", base_url : str = "", timeout : int = 60, max_retries=3, event_sink: Callable[[Any], None] | None = None):
+    def __init__(self,model : str = "", api_key : str = "", base_url : str = "", timeout : int = 60, max_retries=3,
+            event_sink: Callable[[Any], None] | None = None):
         self.model = model or MODEL_ID
         self.api_key = api_key or API_KEY
         self.base_url = base_url or BASE_URL
@@ -52,11 +53,13 @@ class LLM:
         self._event_sink(AgentEvent(type=event_type, text=text, meta=meta))
 
 
-    def think(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0) -> str:
+    def think(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0,
+            tools_call_option: bool = False) -> str:
 
-        return "".join(self.think_stream(chat_history, temperature)).strip()
+        return "".join(self.think_stream(chat_history, temperature, tools_call_option)).strip()
 
-    def think_stream(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0) -> Iterator[str]:
+    def think_stream(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0,
+            tools_call_option: bool = False) -> Iterator[str]:
 
         self._notify(EventType.STATUS, f"正在调用 {self.model} 模型...", model=self.model)
 
@@ -70,7 +73,7 @@ class LLM:
                 response : Stream = self.client.chat.completions.create(
                     model=self.model, messages=chat_history,
                     temperature=temperature,
-                    tools=tool_manager.openai_tools,
+                    tools=tool_manager.openai_tools if tools_call_option else None,
                     stream=True,
                 )
 

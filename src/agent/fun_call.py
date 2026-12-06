@@ -194,7 +194,7 @@ class FunctionCall(Agent):
         pieces: list[str] = []
         stream_id = f"answer:{step}"
 
-        for piece in self._llm.think_stream(self._context.context):
+        for piece in self._llm.think_stream(self._context.context,temperature=0.5,tools_call_option=True):
             pieces.append(piece)
             self._notify(EventType.ANSWER, piece, stream_id=stream_id, step=step)
 

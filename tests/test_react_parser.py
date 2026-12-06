@@ -2,7 +2,6 @@
 ReAct 协议解析器（ReActSteamParser）的回归测试。
 """
 from src.agent import ReActSteamParser
-from src.function_call.tool import ToolManager
 
 
 def feed_all(text: str) -> ReActSteamParser:
