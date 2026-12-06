@@ -194,7 +194,7 @@ class TestAgentEventEmission:
         from src.agent.react import ReActAgent
 
         class FakeLLM:
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 yield "Thought: 我想想\n"
                 yield "Action: Finish[最终答案是42]\n"
 
@@ -210,7 +210,7 @@ class TestAgentEventEmission:
         from src.agent.react import ReActAgent
 
         class FakeLLM:
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 yield "Thought: 第一片\n"
                 yield "Thought: 第二片\n"
                 yield "Action: Finish[好]\n"
@@ -236,7 +236,7 @@ class TestAgentEventEmission:
         class FakeLLM:
             tools_call: list = []
 
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 yield "这是一段回答"
 
         recorder = RecordingRenderer()
@@ -254,7 +254,7 @@ class TestAgentEventEmission:
         class FakeLLM:
             tools_call: list = []
 
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 yield "第一片"
                 yield "第二片"
 
@@ -275,7 +275,7 @@ class TestAgentEventEmission:
         from src.agent.react import ReActAgent
 
         class FakeLLM:
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 yield "Action: Finish[好]\n"
 
         agent = ReActAgent(FakeLLM(), max_steps=2)
@@ -290,7 +290,7 @@ class TestAgentEventEmission:
         from src.agent.react import ReActAgent
 
         class FakeLLM:
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 yield "Action: Finish[好]\n"
 
         recorder = RecordingRenderer()
@@ -308,7 +308,7 @@ class TestAgentEventEmission:
         from src.agent.react import ReActAgent
 
         class FakeLLM:
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 yield "Thought: 第一片\n"
                 yield "Thought: 第二片\n"
                 yield "Action: Finish[好]\n"
@@ -339,7 +339,7 @@ class TestEndToEndRendering:
             def __init__(self):
                 self.calls = 0
 
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 self.calls += 1
                 if self.calls == 1:
                     yield "Thought: 先想想办法\n"
@@ -378,7 +378,7 @@ class TestEndToEndRendering:
             def __init__(self):
                 self.calls = 0
 
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 self.calls += 1
                 if self.calls == 1:
                     yield "Thought: 我在想\n"
@@ -407,7 +407,7 @@ class TestEndToEndRendering:
             def __init__(self):
                 self.calls = 0
 
-            def think_stream(self, chat_history, temperature=0):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
                 self.calls += 1
                 if self.calls == 1:
                     yield "Action: get_weather[北京]\n"

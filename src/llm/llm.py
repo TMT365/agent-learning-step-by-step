@@ -63,12 +63,13 @@ class LLM:
 
         self._notify(EventType.STATUS, f"正在调用 {self.model} 模型...", model=self.model)
 
-        self.thinking_content = ""
-        self.final_content = ""
-        self.tools_call = []
-
         attempt = 0
         while True:
+
+            self.thinking_content = ""
+            self.final_content = ""
+            self.tools_call = []
+
             try:
                 response : Stream = self.client.chat.completions.create(
                     model=self.model, messages=chat_history,
@@ -88,6 +89,7 @@ class LLM:
                 if attempt > self.max_retries:
                     self._notify(EventType.ERROR, f"调用LLM API失败(已重试 {self.max_retries} 次): {e}")
                     return ""
+                # 如果要重试，必须要清空原来留下的内容。否则会有BUG
                 self._notify(EventType.NOTICE, f"调用LLM API出错({type(e).__name__})，{1.5 * attempt:.1f}s 后重试...")
                 time.sleep(1.5 * attempt)
             except Exception as e:
