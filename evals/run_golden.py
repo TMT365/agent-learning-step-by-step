@@ -68,7 +68,7 @@ class ScriptedLLM:
         # 模型实际发起过的工具调用（用来做 checker）
         self.calls: list[dict[str, Any]] = []
 
-    def think_stream(self, chat_history: list[dict[str, Any]], temperature: float = 0):
+    def think_stream(self, chat_history: list[dict[str, Any]], temperature: float = 0,tools_call_option=False):
         step = self._script[self._index] if self._index < len(self._script) else {"answer": ""}
         self._index += 1
 
