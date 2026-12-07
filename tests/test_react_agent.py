@@ -1,10 +1,10 @@
 """
 ReActAgent 的回归测试：失败计数、直接回答兜底、错误 Observation 格式、长期记忆接线。
 
-⚠️ 架构已经变了（老架构是单文件 ReActPlusShortMemory.py）：
-  - ReActAgent 现在直接用全局的 tool_manager，不再接收 tool_executor 参数
-  - 工具注册走 ToolManager.register_tool(Args 实例) 装饰器
-  - 长期记忆落在**当前工作目录**下的 memory/memory.json，
+⚠️ 架构已经变了：
+    - ReActAgent 现在直接用全局的 tool_manager，不再接收 tool_executor 参数
+    - 工具注册走 ToolManager.register_tool(Args 实例) 装饰器
+    - 长期记忆落在**当前工作目录**下的 memory/memory.json，
     所以测试里用 monkeypatch.chdir(tmp_path) 把它隔离到临时目录
 """
 import pytest

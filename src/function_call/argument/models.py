@@ -129,7 +129,7 @@ class Argument:
                     self._type = ParamType.FLOAT
             else:
                 for item in self._enum:
-                    if not self._value_matches_type(item, self._type):
+                    if not self._value_matches_type(item, self._type): #type:ignore
                         raise TypeError(
                             f"enum value {item!r} does not match argument {self._name}"
                         )
@@ -181,8 +181,8 @@ class Argument:
 
     def _validate_value(self, value: Any) -> None:
 
-        if not self._value_matches_type(value, self._type):
-            raise TypeError(f"{self._name} must be {self._type.value}")
+        if not self._value_matches_type(value, self._type): #type:ignore
+            raise TypeError(f"{self._name} must be {self._type.value}") #type:ignore
 
         if self._enum is not None and not self._enum_contains(value):
             raise ValueError(f"{self._name} must be one of {self._enum}")
@@ -239,7 +239,7 @@ class Argument:
 
         return False
 
-class Arguments():
+class Arguments:
 
     # 基类自己没有声明式字段；子类由 __init_subclass__ 覆盖这个属性。
     # 没有它，直接实例化基类 Args(...) 时 type(self)._declared_fields 会 AttributeError。
@@ -345,7 +345,7 @@ class Arguments():
 
         elif arg_type == ParamType.OBJECT:
             prop["type"] = "object"
-            inner_arg : Arguments = arg.inner_argument
+            inner_arg : Arguments = arg.inner_argument #type:ignore
             if not inner_arg:
                 return {}
             if not isinstance(inner_arg, Arguments):

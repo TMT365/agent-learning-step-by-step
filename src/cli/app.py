@@ -17,7 +17,7 @@
 关于「读输入」的一个坑（实测踩过）：
 Rich 的动态渲染（Live）和终端输入框会抢同一个光标。如果 Live 一直开着，边打字边重画的动态区会把输入框擦掉 ——现象是「敲的字看不见，按回车才一次性出现」。
 
-所以这里的约定是：**读输入前 renderer.pause()，读完 renderer.resume()**。等待输入期间动态区本来就是空的，收起来没有任何视觉损失。
+所以这里的约定是：**读输入前 renderer.pause()，读完 renderer.resume()**。等待输入动态区本来就是空的，收起来没有任何视觉损失。
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ def prompt(text: str = DEFAULT_PROMPT_TEXT) -> str:
 
     from src.ui.prompt import InputBox
 
-    if _default_input_box is None or _default_input_box.prompt_text != text:
+    if _default_input_box is None or _default_input_box.prompt_text != text: #type:ignore
         _default_input_box = InputBox(prompt_text=text)
     return _default_input_box.ask()
 

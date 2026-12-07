@@ -2,7 +2,8 @@ from typing import Callable
 
 from src.core.events import AgentEvent, EventType
 from src.llm import LLM
-from src.memory import ShortTermMemory, LongTermMemory
+from src.memory import Memory, LongTermMemory, AgentMemoryError
+from openai.types.chat import ChatCompletionMessageParam
 
 # 事件接收器：一个可调用对象，收到 AgentEvent。
 # 组合根（src/cli）会传一个 UI 的 sink 进来；不传就是 None，行为与改造前一致。
@@ -19,21 +20,26 @@ class Agent:
         # 既能当普通库被别的项目引用，现有测试也完全不受影响。
         self._event_sink = event_sink
 
-        self._long_memory: LongTermMemory = LongTermMemory({
-            "role": "system",
-            "content": ""
-        }, 4096)
+        try:
+            self._long_memory: LongTermMemory = LongTermMemory()
+        except AgentMemoryError as e:
+            self._notify(EventType.ERROR, str(e))
 
-        self._history: list[dict] = []
+        self._history: list[ChatCompletionMessageParam] = []
 
-        if self._long_memory.load_memory():
-            # multiple 2 是因为一问一答是2轮记录
-            self._history = self._long_memory.get_history()[-self._history_turns * 2:]
+        try:
+            if self._long_memory.load_memory():
+                # 改进后每一轮对话就是包括了从输入开始到输出结束的所有信息
+                self._history = self._long_memory.get_history()[-self._history_turns * 2:]
+        except AgentMemoryError as e:
+            self._notify(EventType.ERROR, str(e))
 
-        self._context: ShortTermMemory
+        self._context: Memory
+
+        self._turn_count = 1 # count = 0 是 system
 
     @staticmethod
-    def _format_history(history: list[dict]) -> str:
+    def _format_history(history: list[ChatCompletionMessageParam]) -> str:
         """长期记忆里的历史问答渲染成一段可以塞进 system prompt 的文本。"""
         if not history:
             return ""
@@ -73,15 +79,17 @@ class Agent:
     def _save_to_long_memory(self, question: str, answer: str) -> None:
         """把这一轮问答写进长期记忆（存盘失败不影响主流程）。"""
         try:
-            self._long_memory.append_history([
+            self._long_memory.append_new_qa([
                 {"role": "user", "content": question},
                 {"role": "assistant", "content": answer},
             ])
             self._long_memory.save_memory()
         except Exception as e:
-            # 改造前这里是 print(...)，改成发事件：
             # 有 sink 时 UI 会显示，没 sink 时保持静默（不再往 stdout 喷字）。
             self._notify(EventType.ERROR, f"[长期记忆] 保存失败: {e}")
 
     def clear(self):
         self._context.clear()
+        # 本次阶段会话，长期记忆清空
+        self._long_memory.clear()
+        self._history = []

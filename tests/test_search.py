@@ -2,11 +2,11 @@
 search() 工具的回归测试（不联网，用假的 serpapi client）。
 
 注意：这里的工具实现在 src/function_call/tool/tools.py，
-跟老架构（单文件 ReActPlusShortMemory.py）不一样了：
-  - 老代码：search("问题") 直接返回字符串
-  - 现在：search(param: dict) 返回 {"query": ..., "answer": ...}，
-          并且**不吞异常**（查不到 → LookupError，接口报错 → RuntimeError），
-          统一由 ToolManager.execute() 翻译成 ToolError 子类。
+跟老架构不一样了：
+    - 老代码：search("问题") 直接返回字符串
+    - 现在：search(param: dict) 返回 {"query": ..., "answer": ...}，
+        并且**不吞异常**（查不到 → LookupError，接口报错 → RuntimeError），
+        统一由 ToolManager.execute() 翻译成 ToolError 子类。
 """
 import serpapi
 import pytest

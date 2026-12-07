@@ -2,11 +2,11 @@
 
 背景：
     这两个能力是为解决两个线上问题加的：
-      1. 输入框 —— Live 动态区把 prompt_toolkit 画的输入行擦掉，
-         表现为「敲的字看不见，按回车才一次性出现」。
-      2. Action 参数 —— 模型爱写 ``tool[name: Beijing]`` 而不是 JSON，
-         以前整串塞进第一个必填参数，工具查不到地点 → 模型反复重试 →
-         终端看着像卡死。
+        1. 输入框 —— Live 动态区把 prompt_toolkit 画的输入行擦掉，
+            表现为「敲的字看不见，按回车才一次性出现」。
+        2. Action 参数 —— 模型爱写 ``tool[name: Beijing]`` 而不是 JSON，
+            以前整串塞进第一个必填参数，工具查不到地点 → 模型反复重试 →
+            终端看着像卡死。
 
 本文件只做**新增**测试，不修改任何既有测试文件。
 """
@@ -250,7 +250,7 @@ class TestEndToEndWrongSyntax:
                 self.calls += 1
                 if self.calls == 1:
                     yield ("Action: fake_weather_lookup[latitude: [39.9], "
-                           "longitude: [116.4], current: [temperature_2m]]\n")
+                    "longitude: [116.4], current: [temperature_2m]]\n")
                 else:
                     yield "Action: Finish[好了]\n"
 

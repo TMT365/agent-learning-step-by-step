@@ -218,9 +218,9 @@ class TestFinalizedStreamsPerTurn:
         流式 id 里带 step（``answer:1``），而 step 每轮从 1 重新数。
 
         必须构造这个组合才能咬住 bug：
-          · 第 1 轮 ``Action: Finish[...]`` → 解析器吐出 answer 分片 →
+            · 第 1 轮 ``Action: Finish[...]`` → 解析器吐出 answer 分片 →
             ``answer:1`` 被记进 ``_finalized_streams``；
-          · 第 2 轮模型直接说人话（没有 Thought/Action/Finish）→ 走
+            · 第 2 轮模型直接说人话（没有 Thought/Action/Finish）→ 走
             ``_extract_plain_answer`` 兜底分支，而这条分支**唯一的输出通道**
             是 ``_notify_final_answer(..., step=1)`` —— 它又会用同一个
             ``answer:1``。若集合没清空，这次调用会被判成「已固化」直接 return，

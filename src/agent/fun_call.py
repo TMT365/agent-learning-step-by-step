@@ -4,18 +4,12 @@ run command:
     python -m src.cli.fun_call_app
 """
 from src.core.events import (
-    META_ARGUMENTS,
-    META_DURATION_MS,
-    META_ERROR_KIND,
-    META_OK,
-    META_STEP,
-    META_TOOL_NAME,
     EventType,
 )
 from src.llm import LLM
 from src.function_call.tool import tool_manager, ToolError
 from .base import Agent, EventSink
-from src.memory import ShortTermMemory
+from src.memory import Memory
 from typing import Any
 import json
 import time
@@ -67,9 +61,7 @@ class FunctionCall(Agent):
         history_memory = self._format_history(self._history)
         # 初始化该类的系统提示词
         system_memory = SYSTEM_PROMPT.format(history_memory = history_memory or "无历史对话")
-        # 给记忆里面注入新的提示词
-        self._long_memory.context[0] = {"role": "system", "content": system_memory}
-        self._context = ShortTermMemory({
+        self._context = Memory({
             "role": "system",
             "content": system_memory
         },4096)
@@ -79,7 +71,7 @@ class FunctionCall(Agent):
         分流式和非流式解析 function call 的 response
         """
         failure_count = 0 # 记录模型连续失败的次数，防止模型一直无效调用
-        self._context.add_message({"role" : "user", "content" : question})
+        self._context.add_message({"role" : "user", "content" : question}, self._turn_count)
 
         self._notify(EventType.USER_INPUT, question)
 
@@ -97,7 +89,7 @@ class FunctionCall(Agent):
             tools_call = self._llm.tools_call
 
             if tools_call:
-                self._context.add_message({"role" : "assistant", "content": "", "tool_calls": tools_call})
+                self._context.add_message({"role" : "assistant", "content": "", "tool_calls": tools_call},self._turn_count) #type:ignore
                 # list
                 for call in tools_call:
                     # 调用工具获取返回结果
@@ -107,7 +99,7 @@ class FunctionCall(Agent):
 
                     # 统一出口：成功 → 工具结果 JSON；失败 → 结构化 error JSON
                     started = time.perf_counter()
-                    answer, ok = self._invoke_tool(function_name, args)
+                    answer, ok = FunctionCall._invoke_tool(function_name, args)
                     duration_ms = (time.perf_counter() - started) * 1000
 
                     if ok:
@@ -130,7 +122,7 @@ class FunctionCall(Agent):
 
                     # answer 本身就是 JSON 文本，**不能再 dumps 一次**，
                     # 否则模型收到的是「JSON 的 JSON」（双重编码）。
-                    self._context.add_message({"role": "tool", "tool_call_id": func_id, "content": answer})
+                    self._context.add_message({"role": "tool", "tool_call_id": func_id, "content": answer},self._turn_count)
 
                 self._notify(EventType.NOTICE, "本次所有工具执行完毕")
 
@@ -139,7 +131,7 @@ class FunctionCall(Agent):
                     break
 
             if llm_output and not self._llm.tools_call:
-                self._context.add_message({"role" : "assistant", "content" : llm_output})
+                self._context.add_message({"role" : "assistant", "content" : llm_output},self._turn_count)
                 # 终结这条流式答案：复用同一个 stream_id，UI 才能把它固化成一块，
                 # 而不是把已经显示过的内容再追加一遍。
                 self._notify(
@@ -153,7 +145,8 @@ class FunctionCall(Agent):
         self._notify(EventType.NOTICE, "已达到最大步数，流程终止。")
         return ""
 
-    def _invoke_tool(self, function_name: str, raw_args: Any) -> tuple[str, bool]:
+    @staticmethod
+    def _invoke_tool(function_name: str, raw_args: Any) -> tuple[str, bool]:
         """调用一个工具，返回 (回喂给模型的 JSON 文本, 是否成功)。
 
         错误分类（决定模型下一次该改什么）：
