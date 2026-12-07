@@ -7,15 +7,9 @@
 import re, json, time
 from typing import Any
 from src.core.events import (
-    META_ARGUMENTS,
-    META_DURATION_MS,
-    META_ERROR_KIND,
-    META_OK,
-    META_STEP,
-    META_TOOL_NAME,
     EventType,
 )
-from src.memory import ShortTermMemory
+from src.memory import Memory
 from src.function_call.tool import tool_manager, ToolError
 from src.llm import LLM
 from .base import Agent, EventSink
@@ -384,9 +378,7 @@ class ReActAgent(Agent):
             history=history_text,
         )
 
-        self._long_memory.context[0] = {"role": "system", "content": system_content}
-
-        self._context: ShortTermMemory = ShortTermMemory({
+        self._context: Memory = Memory({
             "role": "system",
             "content": system_content
         }, 4096)
@@ -411,7 +403,7 @@ class ReActAgent(Agent):
         #   被 Ctrl-C 中断的那一轮也会留下残留。
         self._finalized_streams.clear()
 
-        self._context.add_message({ "role": "user", "content": question })
+        self._context.add_message({ "role": "user", "content": question },self._turn_count)
 
         self._notify(EventType.USER_INPUT, question)
 
@@ -425,7 +417,7 @@ class ReActAgent(Agent):
                     break
                 continue
 
-            self._context.add_message({"role": "assistant", "content": llm_output})
+            self._context.add_message({"role": "assistant", "content": llm_output},self._turn_count)
 
             # ① 模型给出了最终答案
             if parser.saw_finish:
@@ -453,14 +445,14 @@ class ReActAgent(Agent):
                     self._notify(EventType.NOTICE, "[ LLM Thought Error ] 失败次数过多，请重新询问")
                     break
 
-                self._context.add_message({"role": "user", "content": "Observation: ERROR 未能解析出有效的 Thought 或 Action, 请检查上一次 assistant 的 content"})
+                self._context.add_message({"role": "user", "content": "Observation: ERROR 未能解析出有效的 Thought 或 Action, 请检查上一次 assistant 的 content"},self._turn_count)
                 continue
 
             # ③ 执行 Action
             tool_name, tool_args = self._parse_action(action_text)
             if not tool_name:
                 # ... 处理无效Action格式 ...
-                self._context.add_message({"role": "user","content": "Observation: ERROR 未能在 Action 字段里面解析出有效的信息 tool_name(tool_input), 请检查上一次 assistant 的 content"})
+                self._context.add_message({"role": "user","content": "Observation: ERROR 未能在 Action 字段里面解析出有效的信息 tool_name(tool_input), 请检查上一次 assistant 的 content"},self._turn_count)
                 failure_count += 1
                 if failure_count > self._max_retry_count:
                     self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
@@ -526,7 +518,7 @@ class ReActAgent(Agent):
                 )
 
             # 将本轮的Action和Observation添加到历史记录中
-            self._context.add_message({"role": "user","content": f"Observation: {observation}"})
+            self._context.add_message({"role": "user","content": f"Observation: {observation}"},self._turn_count)
 
             if failure_count > self._max_retry_count:
                 self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
@@ -733,7 +725,7 @@ class ReActAgent(Agent):
         收紧成"整串都要匹配"的正则：原来 r"(\\w+)\\[(.*)]" 只要开头像工具名就算成功，
         尾部多出来的垃圾会被当成工具入参传进去。
         """
-        match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\[(.*)\]\s*$", action_text, re.DOTALL)
+        match = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\[(.*)]\s*$", action_text, re.DOTALL)
         if match:
             return match.group(1), match.group(2)
         return "", ""
@@ -756,7 +748,7 @@ class ReActAgent(Agent):
         joined = "\n".join(kept).strip()
 
         # 剥掉 "Finish[...]" / "Finish(...)" 包装（可能不止一处）
-        pattern = re.compile(r"Finish\s*[\[(]\s*(?P<ans>.*?)\s*[\])]", re.DOTALL)
+        pattern = re.compile(r"Finish\s*[\[(]\s*(?P<ans>.*?)\s*[])]", re.DOTALL)
         while True:
             match = pattern.search(joined)
             if not match:
@@ -768,7 +760,7 @@ class ReActAgent(Agent):
     @staticmethod
     def _parse_finish(text: str) -> str:
         """从文本里提取 Finish[...] 中的最终答案，兼容 Finish[xxx] / Finish(xxx)。"""
-        match = re.search(r"Finish\s*[\[(]\s*(?P<ans>.*?)\s*[\])]", text, re.DOTALL)
+        match = re.search(r"Finish\s*[\[(]\s*(?P<ans>.*?)\s*[])]", text, re.DOTALL)
         if match:
             return match.group("ans")
         # 兜底：模型忘了收尾括号
