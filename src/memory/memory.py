@@ -128,10 +128,10 @@ class Memory:
 
         # 从第2条消息往后减
         turn_ids = list(self._context_dict.keys())
-        for turn_id in turn_ids:
+        for turn_id in turn_ids[1:]:
             if self._current_capacity > self._threshold:
                 current_tokens = self._context_dict[turn_id]["tokens"]
-                if len(self._context_dict) == 2:
+                if len(self._context_dict) <= 2:
                     # 一条都塞不下时，至少保留最新的一条，避免上下文被清空
                     break
                 self._context_dict.pop(turn_id)
