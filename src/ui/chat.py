@@ -28,7 +28,6 @@ from rich.text import Text
 from src.core.events import AgentEvent, EventType
 from src.ui import widgets
 from src.ui.console import get_console, is_interactive
-from src.ui.theme import Theme
 
 # 会被 Live 原地刷新的事件类型。
 # 注意 TOOL_RESULT 也在列：它和 TOOL_CALL 共用一个 stream_id，
@@ -91,7 +90,7 @@ class ChatView:
         """开始会话。非交互环境不开 Live（避免日志里出现控制字符）。"""
         if self._interactive and self._live is None:
             self._live = Live(console=self._console, refresh_per_second=12, transient=False)
-            self._live.start()
+            self._live.start() #type:ignore
 
     def stop(self) -> None:
         """结束会话：固化所有活动块，关闭 Live。"""
@@ -142,7 +141,7 @@ class ChatView:
             refresh_per_second=12,
             transient=True,
         )
-        self._live.start()
+        self._live.start() #type:ignore
         self._refresh_live()
 
     # ---- 事件入口 ----
