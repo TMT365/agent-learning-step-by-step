@@ -462,7 +462,11 @@ class ReActAgent(Agent):
                 failure_count += 1
                 if failure_count > self._max_retry_count:
                     self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
-                    break
+                    # 这里要 return 而不是 break：
+                    # break 会掉到循环下面的「已达到最大步数，流程终止。」，
+                    # 那句提示说的是步数不够，跟这里的真实原因（解析一直失败）完全不符，
+                    # 用户会被误导成「模型不够聪明，问得不够多」。
+                    return ""
                 continue
 
 
