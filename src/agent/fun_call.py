@@ -70,6 +70,12 @@ class FunctionCall(Agent):
         """
         分流式和非流式解析 function call 的 response
         """
+
+        # 轮次计数：每问一次 +1。
+        # turn_id 的语义是「用户发起的第几轮询问」——
+        # 短期记忆按它把消息分轮，截断时**按轮**丢最老的。
+        self._turn_count += 1
+
         failure_count = 0 # 记录模型连续失败的次数，防止模型一直无效调用
         self._context.add_message({"role" : "user", "content" : question}, self._turn_count)
 

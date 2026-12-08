@@ -86,6 +86,49 @@ def test_clear_resets_current_capacity():
     assert stm._current_capacity == stm._calculate_tokens()
 
 
+def test_calculate_tokens_handles_none_content():
+    """BUG: content 是 None 的消息（只带 tool_calls 的 assistant 消息）
+    在算 token 时会走到 encode(None)，直接抛 TypeError。"""
+    stm = Memory({"role": "system", "content": "SYS"}, capacity=4096)
+
+    stm.add_message({"role": "assistant", "content": None, "tool_calls": [
+        {"id": "call_1", "type": "function", "function": {"name": "T", "arguments": "{}"}}]}, 1)
+
+    assert stm._current_capacity == stm._calculate_tokens()
+
+
+def test_trim_current_turn_when_a_single_turn_is_too_big():
+    """旧轮次都丢光了还是超阈值 → 只能从**当前这一轮内部**裁。
+
+    裁剪的规矩：
+        1. 用户的提问必须留着；
+        2. 只整组丢「assistant + 它后面的 tool 结果」，
+           不能留下「有 tool 结果、但没有对应 tool_calls」的残缺序列（那样 API 会报 400）。
+    """
+    stm = Memory({"role": "system", "content": "SYS"}, capacity=120)
+    turn = 1
+    stm.add_message({"role": "user", "content": "问题"}, turn)
+    for i in range(6):
+        stm.add_message({"role": "assistant", "content": "", "tool_calls": [
+            {"id": f"call_{i}", "type": "function",
+             "function": {"name": "T", "arguments": "{}"}}]}, turn)
+        stm.add_message({"role": "tool", "tool_call_id": f"call_{i}", "content": "结果" * 20}, turn)
+
+    messages = stm._context_dict[turn]["message"]
+    assert messages[0]["role"] == "user" and messages[0]["content"] == "问题", "用户提问被裁掉了"
+
+    assistant_ids = {
+        call["id"]
+        for m in messages if m.get("role") == "assistant"
+        for call in m.get("tool_calls", [])
+    }
+    for m in messages:
+        if m.get("role") == "tool":
+            assert m["tool_call_id"] in assistant_ids, "留下了没有 tool_calls 的孤儿 tool 消息"
+
+    assert stm._current_capacity == stm._calculate_tokens()
+
+
 # --------------------------------------------------------------------------
 # 长记忆（LongTermMemory）
 # --------------------------------------------------------------------------

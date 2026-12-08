@@ -65,9 +65,11 @@ class Memory:
             # turn 里面的 message 也是一个列表
             current_tokens = 0
             for message in turn.get('message', []): # type:ignore
-                current_tokens += 4  # 每条消息的固定开销,可能不准确
-                content = message.get('content', '')
-                current_tokens += len(self._encoder.encode(content))
+                # 复用单条消息的算法：固定开销 + 正文 token。
+                # （以前这里直接 content = message.get('content', '')，
+                #   遇到 content=None 的消息（比如只带 tool_calls 的 assistant 消息）
+                #   会在 encode(None) 上抛 TypeError。）
+                current_tokens += self._calculate_single_message_tokens(message)
             total_tokens += current_tokens
             turn['tokens'] = current_tokens
         return total_tokens
@@ -138,6 +140,55 @@ class Memory:
                 self._current_capacity -= current_tokens
             else:
                 break
+
+        # 旧轮次都丢光了还是超阈值 → 说明**当前这一轮自己**就太大了
+        # （一次提问里 ReAct 循环了很多步、工具结果特别长）。
+        # 这时只能从轮次内部裁。
+        if self._current_capacity > self._threshold:
+            self._trim_current_turn()
+
+    def _trim_current_turn(self) -> None:
+        """当前轮次内部裁剪：丢掉最老的完整「助手发言 + 后续反馈」。
+
+        为什么按组丢，而不是按条丢：
+            按条丢会把一轮问答劈成两半 —— 比如 assistant 发了 tool_calls，
+            但对应的 tool 结果被丢掉了，API 会直接报 400。
+            按「assistant + 它后面的 tool / observation」整组丢就不会留残缺序列。
+
+        为什么保留第一条消息：
+            那一组之前的第一条是**用户这次的提问** ——
+            丢了模型就不知道自己在回答什么。
+        """
+        turn_ids = list(self._context_dict.keys())
+        if len(turn_ids) < 2:
+            return
+
+        turn = self._context_dict[turn_ids[-1]]
+        messages: list = turn.get("message", [])  # type:ignore
+        if len(messages) <= 1:
+            return
+
+        head, rest = messages[0], messages[1:]
+
+        # 按「assistant 消息 + 它后面跟的反馈」分组
+        groups: list[list] = []
+        current: list = []
+        for message in rest:
+            if isinstance(message, dict) and message.get("role") == "assistant" and current:
+                groups.append(current)
+                current = []
+            current.append(message)
+        if current:
+            groups.append(current)
+
+        # 至少留一组（最新的一组通常装着最终答案）
+        while len(groups) > 1 and self._current_capacity > self._threshold:
+            group = groups.pop(0)
+            dropped_tokens = sum(self._calculate_single_message_tokens(m) for m in group)
+            turn["tokens"] = turn.get("tokens", 0) - dropped_tokens  # type:ignore
+            self._current_capacity -= dropped_tokens
+
+        turn["message"] = [head] + [m for group in groups for m in group]  # type:ignore
 
     def clear(self):
         """

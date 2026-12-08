@@ -36,7 +36,10 @@ class Agent:
 
         self._context: Memory
 
-        self._turn_count = 1 # count = 0 是 system
+        # 轮次计数：初始为 0（0 是 system prompt 的位置，不算一轮）。
+        # 每问一次由 run() 开头 +1，于是 turn_id = 用户发起的第几轮询问。
+        # 短期记忆按 turn_id 分轮存，截断时按轮丢最老的。
+        self._turn_count = 0
 
     @staticmethod
     def _format_history(history: list[ChatCompletionMessageParam]) -> str:
@@ -93,3 +96,6 @@ class Agent:
         # 本次阶段会话，长期记忆清空
         self._long_memory.clear()
         self._history = []
+        # 轮次计数也归零：短期记忆已经被 clear 清成「只剩 system prompt」，
+        # 下一轮从 1 重新数，turn_id 才和记忆里的轮次对得上。
+        self._turn_count = 0
