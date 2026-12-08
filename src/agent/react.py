@@ -414,7 +414,7 @@ class ReActAgent(Agent):
                 failure_count += 1
                 if failure_count > self._max_retry_count:
                     self._notify(EventType.NOTICE, "LLM 失败次数过多，请重新询问")
-                    break
+                    return ""
                 continue
 
             self._context.add_message({"role": "assistant", "content": llm_output},self._turn_count)
@@ -443,7 +443,7 @@ class ReActAgent(Agent):
                 failure_count += 1
                 if failure_count > self._max_retry_count:
                     self._notify(EventType.NOTICE, "[ LLM Thought Error ] 失败次数过多，请重新询问")
-                    break
+                    return ""
 
                 self._context.add_message({"role": "user", "content": "Observation: ERROR 未能解析出有效的 Thought 或 Action, 请检查上一次 assistant 的 content"},self._turn_count)
                 continue
@@ -522,7 +522,7 @@ class ReActAgent(Agent):
 
             if failure_count > self._max_retry_count:
                 self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
-                break
+                return ""
 
         # 循环结束
         self._notify(EventType.NOTICE, "已达到最大步数，流程终止。")
