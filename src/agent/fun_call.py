@@ -83,7 +83,8 @@ class FunctionCall(Agent):
                 failure_count += 1
                 if failure_count > self._max_retry_count:
                     self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
-                    break
+                    return ""
+
                 continue
 
             tools_call = self._llm.tools_call
@@ -128,7 +129,7 @@ class FunctionCall(Agent):
 
                 if failure_count > self._max_retry_count:
                     self._notify(EventType.NOTICE, "[ LLM Action Analyses Error ] 失败次数过多，请重新询问")
-                    break
+                    return ""
 
             if llm_output and not self._llm.tools_call:
                 self._context.add_message({"role" : "assistant", "content" : llm_output},self._turn_count)
@@ -141,7 +142,7 @@ class FunctionCall(Agent):
                 self._save_to_long_memory(question, llm_output)
                 return llm_output
 
-        # 循环结束
+        # 在没有发生一直错误的前提下会到达这里，发生错误的退出已经使用 return 替换 break
         self._notify(EventType.NOTICE, "已达到最大步数，流程终止。")
         return ""
 
