@@ -173,8 +173,8 @@ def test_load_memory_missing_file_raise_LoadMemoryError(tmp_path):
         ltm.load_memory()
 
 
-def test_load_memory_corrupted_file_returns_false(tmp_path):
-    """文件损坏时不应该让整个程序挂掉。"""
+def test_load_memory_corrupted_file_raises_LoadMemoryError(tmp_path):
+    """文件损坏时不应该让整个程序挂掉（Agent 会捕获 AgentMemoryError 并提示用户）。"""
     ltm = LongTermMemory(str(tmp_path), "memory")
     os.makedirs(os.path.dirname(ltm.file_path), exist_ok=True)
     with open(ltm.file_path, "w", encoding="utf-8") as f:
