@@ -23,7 +23,7 @@ class FakeLLM:
         self.thinking_content = ""
         self.final_content = ""
 
-    def think_stream(self, chat_history, temperature=0, tools_call_option: bool = False):
+    def think_stream(self, chat_history, temperature=0, tools_call_option: bool = False, on_retry=None):
         index = min(self.calls, len(self.scripts) - 1)
         self.calls += 1
         for piece in self.scripts[index]:

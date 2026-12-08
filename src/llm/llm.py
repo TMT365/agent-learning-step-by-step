@@ -56,10 +56,28 @@ class LLM:
     def think(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0,
             tools_call_option: bool = False) -> str:
 
-        return "".join(self.think_stream(chat_history, temperature, tools_call_option)).strip()
+        pieces: list[str] = []
+
+        def _on_retry() -> None:
+            # 重试意味着上一次尝试的内容作废 —— 必须清掉，
+            # 否则两次尝试的内容会被拼在一起（重复内容）。
+            pieces.clear()
+
+        for piece in self.think_stream(chat_history, temperature, tools_call_option, on_retry=_on_retry):
+            pieces.append(piece)
+
+        return "".join(pieces).strip()
 
     def think_stream(self, chat_history: list[ChatCompletionMessageParam], temperature: float = 0,
-            tools_call_option: bool = False) -> Iterator[str]:
+            tools_call_option: bool = False,
+            on_retry: Callable[[], None] | None = None) -> Iterator[str]:
+        """流式产出模型内容。
+
+        :param on_retry: 可重试的错误发生、即将重试时调用一次。
+            调用方（agent 层）用它把**上一次尝试已经吐出去的内容作废**：
+            清空自己收集的分片、通知 UI 丢弃对应的活动块。
+            不传就是 None —— LLM 层不关心调用方怎么收拾残局。
+        """
 
         self._notify(EventType.STATUS, f"正在调用 {self.model} 模型...", model=self.model)
 
@@ -90,6 +108,11 @@ class LLM:
                     self._notify(EventType.ERROR, f"调用LLM API失败(已重试 {self.max_retries} 次): {e}")
                     return ""
                 # 如果要重试，必须要清空原来留下的内容。否则会有BUG
+                #
+                # 「清空」这件事只能由调用方做（它才知道自己把分片攒到了哪里、
+                # UI 那边哪个 stream_id 要丢），所以通过 on_retry 回调通知它。
+                if on_retry is not None:
+                    on_retry()
                 self._notify(EventType.NOTICE, f"调用LLM API出错({type(e).__name__})，{1.5 * attempt:.1f}s 后重试...")
                 time.sleep(1.5 * attempt)
             except Exception as e:

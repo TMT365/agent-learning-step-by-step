@@ -784,7 +784,27 @@ class ReActAgent(Agent):
         # 本轮出现过的流式段落（kind -> 累积文本）
         segments: dict[str, str] = {}
 
-        for piece in self._llm.think_stream(self._context.context,temperature=0.5,tools_call_option=False):
+        def _on_retry() -> None:
+            """LLM 要重试了：把上一次尝试吐出来的内容整体作废。
+
+            三件事，缺一不可：
+                1. 清掉已经收集的分片 —— 否则两次尝试的内容会拼在一起；
+                2. 换一个新的解析器 —— 旧解析器里可能已经攒下了半句 thought / action，
+                   接着用会把两个版本的半句话缝在一起；
+                3. 通知 UI 丢弃对应的活动块 —— 屏幕上不能留着失败尝试的半截内容。
+            """
+            nonlocal parser
+            pieces.clear()
+            segments.clear()
+            parser = ReActSteamParser()
+            for kind in ("thought", "action", "answer"):
+                self._notify(
+                    EventType.STREAM_RESET, "",
+                    stream_id=f"{kind}:{step}", step=step,
+                )
+
+        for piece in self._llm.think_stream(self._context.context,temperature=0.5,tools_call_option=False,
+                on_retry=_on_retry):
             pieces.append(piece)
             for kind, text in parser.feed(piece):
                 segments[kind] = segments.get(kind, "") + text

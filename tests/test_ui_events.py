@@ -54,6 +54,7 @@ class TestEventType:
             "error",
             "notice",
             "status",
+            "stream_reset",
         }
 
 

@@ -153,6 +153,11 @@ class ChatView:
             self._print(widgets.status_block(event.text))
             return
 
+        if event.type is EventType.STREAM_RESET:
+            # 本轮流式内容作废（LLM 重试）：把这条流已经攒下的内容丢掉
+            self._reset_stream(event.stream_id)
+            return
+
         if event.stream_id and event.type in _STREAMABLE:
             self._handle_stream(event)
             return
@@ -206,6 +211,25 @@ class ChatView:
         block.text += event.text
         if event.meta:
             block.meta.update(event.meta)
+        self._refresh_live()
+
+    def _reset_stream(self, stream_id: str | None) -> None:
+        """丢弃某条流已经累积的内容（LLM 重试 → 本轮重来）。
+
+        为什么必须真的删掉块，而不是「记下来、下次覆盖」：
+            ReAct 的 stream_id 是 ``answer:1`` 这种，每轮问答都会复用。
+            失败那次的内容如果还留在活动块里，重试后的新分片会**续写**到它后面，
+            屏幕上就会出现「上半截失败内容 + 下半截重试内容」拼成的一段话。
+        """
+        if not stream_id:
+            return
+
+        block = self._active.pop(stream_id, None)
+        if block is None:
+            return
+
+        # pause() 期间活动块还挂在 _paused_blocks 上，一起摘掉
+        self._paused_blocks = [b for b in self._paused_blocks if b is not block]
         self._refresh_live()
 
     def _commit_block(self, block: _Block) -> None:

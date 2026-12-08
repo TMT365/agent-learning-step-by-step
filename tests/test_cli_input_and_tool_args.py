@@ -127,7 +127,7 @@ class TestToolFailureIsVisible:
         def __init__(self):
             self.calls = 0
 
-        def think_stream(self, chat_history, temperature=0,tools_call_option=False):
+        def think_stream(self, chat_history, temperature=0,tools_call_option=False, on_retry=None):
             self.calls += 1
             if self.calls == 1:
                 # 工具名不存在 → 一定会失败
@@ -215,7 +215,7 @@ class TestEndToEndWrongSyntax:
             def __init__(self):
                 self.calls = 0
 
-            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False, on_retry=None):
                 self.calls += 1
                 if self.calls == 1:
                     # 真实模型当时的写法（前缀没有剥掉）
@@ -246,7 +246,7 @@ class TestEndToEndWrongSyntax:
             def __init__(self):
                 self.calls = 0
 
-            def think_stream(self, chat_history, temperature=0,tools_call_option=False):
+            def think_stream(self, chat_history, temperature=0,tools_call_option=False, on_retry=None):
                 self.calls += 1
                 if self.calls == 1:
                     yield ("Action: fake_weather_lookup[latitude: [39.9], "

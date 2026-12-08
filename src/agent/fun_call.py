@@ -188,7 +188,17 @@ class FunctionCall(Agent):
         pieces: list[str] = []
         stream_id = f"answer:{step}"
 
-        for piece in self._llm.think_stream(self._context.context,temperature=0.5,tools_call_option=True):
+        def _on_retry() -> None:
+            """LLM 要重试了：把上一次尝试吐出来的内容整体作废。
+
+            清掉已经收集的分片（否则两次尝试的内容会拼在一起），
+            再通知 UI 把这条流的活动块丢掉（屏幕上不留失败尝试的半截内容）。
+            """
+            pieces.clear()
+            self._notify(EventType.STREAM_RESET, "", stream_id=stream_id, step=step)
+
+        for piece in self._llm.think_stream(self._context.context,temperature=0.5,tools_call_option=True,
+                on_retry=_on_retry):
             pieces.append(piece)
             self._notify(EventType.ANSWER, piece, stream_id=stream_id, step=step)
 

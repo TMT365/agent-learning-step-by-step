@@ -49,7 +49,7 @@ def agent(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
     class DummyLLM:
-        def think_stream(self, chat_history, temperature=0):
+        def think_stream(self, chat_history, temperature=0, on_retry=None):
             return iter(())
 
     return FunctionCall(DummyLLM())

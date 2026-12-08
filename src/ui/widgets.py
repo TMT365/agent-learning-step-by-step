@@ -207,6 +207,9 @@ def event_to_renderable(event: AgentEvent) -> RenderableType | None:
     """
     if event.type is EventType.USER_INPUT:
         return user_message(event.text)
+    if event.type is EventType.STREAM_RESET:
+        # 「本轮重来」是给 UI 的指令，不是内容 —— 不画任何东西
+        return None
     if event.type is EventType.ANSWER:
         return assistant_message(event.text)
     if event.type is EventType.THOUGHT:
