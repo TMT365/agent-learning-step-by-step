@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
@@ -123,6 +125,8 @@ class FaissVectorStore:
     """Faiss 内存向量库：IndexIDMap(IndexFlatIP)，以 (doc_id, chunk_id) 作为唯一键。"""
 
     dim = 512
+    INDEX_FILE = "index.faiss"
+    SIDECAR_FILE = "sidecar.json"
 
     def __init__(self, dim: int = 512) -> None:
         try:
@@ -228,6 +232,93 @@ class FaissVectorStore:
 
     def count(self) -> int:
         return int(self.index.ntotal)
+
+    # ------------------------------------------------------------ 持久化
+    def save(self, directory: str) -> None:
+        """把向量库落盘到 ``directory``。
+
+        产出两个文件：``index.faiss``（向量本体）与 ``sidecar.json``（int_id 与
+        chunk 的映射、``next_id`` 计数器）。两者都先写临时文件再 ``os.replace``，
+        保证读者不会看到写了一半的索引。
+        """
+        target = Path(directory)
+        target.mkdir(parents=True, exist_ok=True)
+
+        tmp_index = target / (self.INDEX_FILE + ".tmp")
+        self._faiss.write_index(self.index, str(tmp_index))
+        os.replace(tmp_index, target / self.INDEX_FILE)
+
+        payload = {
+            "dim": self.dim,
+            "next_id": self._next_id,
+            "chunks": [
+                {
+                    "int_id": int(int_id),
+                    "chunk_id": chunk.chunk_id,
+                    "doc_id": chunk.doc_id,
+                    "text": chunk.text,
+                    "metadata": dict(chunk.metadata),
+                }
+                for int_id, chunk in sorted(self.id_to_chunk.items())
+            ],
+        }
+        tmp_sidecar = target / (self.SIDECAR_FILE + ".tmp")
+        tmp_sidecar.write_text(
+            json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(tmp_sidecar, target / self.SIDECAR_FILE)
+
+    @classmethod
+    def load(cls, directory: str) -> "FaissVectorStore":
+        """从 ``directory`` 恢复一个向量库。"""
+        source = Path(directory)
+        index_path = source / cls.INDEX_FILE
+        sidecar_path = source / cls.SIDECAR_FILE
+        if not index_path.is_file():
+            raise RAGError(f"Faiss 索引文件不存在: {index_path}")
+        if not sidecar_path.is_file():
+            raise RAGError(f"Faiss 索引缺少映射文件: {sidecar_path}")
+
+        try:
+            import faiss
+        except ImportError as exc:
+            raise RAGError("缺少 faiss，无法加载 FaissVectorStore") from exc
+
+        try:
+            payload = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RAGError(f"Faiss 映射文件无法解析: {sidecar_path}: {exc}") from exc
+
+        index = faiss.read_index(str(index_path))
+
+        # 绕过 __init__：faiss 索引已从磁盘读入，无需再次创建
+        store = cls.__new__(cls)
+        store._faiss = faiss
+        store.dim = int(index.d)
+        store.index = index
+        store.chunk_key_to_int = {}
+        store.id_to_chunk = {}
+        store.doc_id_to_ints = {}
+        store._next_id = int(payload.get("next_id", 0))
+
+        for item in payload.get("chunks", []):
+            int_id = int(item["int_id"])
+            chunk = Chunk(
+                chunk_id=item["chunk_id"],
+                doc_id=item["doc_id"],
+                text=item.get("text", ""),
+                metadata=dict(item.get("metadata") or {}),
+            )
+            store.chunk_key_to_int[(chunk.doc_id, chunk.chunk_id)] = int_id
+            store.id_to_chunk[int_id] = chunk
+            store.doc_id_to_ints.setdefault(chunk.doc_id, set()).add(int_id)
+
+        if int(index.ntotal) != len(store.id_to_chunk):
+            raise RAGError(
+                f"Faiss 索引条数({int(index.ntotal)})与映射条数({len(store.id_to_chunk)})不一致: {source}"
+            )
+        return store
 
 
 # --------------------------------------------------------------------- ChromaDB 持久化实现

@@ -23,7 +23,16 @@ class EncryptedPDFError(LoadError):
     """PDF 已加密且密码无效。"""
 
 
-__all__ = ["RAGError","LoadError","BinaryFileError","EncryptedPDFError"]
+class IngestError(RAGError):
+    """摄取链路失败：参数错误、语料目录不合法、索引损坏或后端不可用。
+
+    与 ``LoadError`` 的区别：``LoadError`` 是**单个文档**读不出来（被 loader
+    记入 ``skipped``，不中断整批）；``IngestError`` 是**整条摄取链路**失败，
+    应当中止并向上报告。
+    """
+
+
+__all__ = ["RAGError","LoadError","BinaryFileError","EncryptedPDFError","IngestError"]
 __version__ = "0.0.1"
 __author__ = "tmt"
 __license__ = "MIT"
