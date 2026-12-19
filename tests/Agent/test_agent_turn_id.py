@@ -67,7 +67,7 @@ def _make_llm(monkeypatch) -> LLM:
     return LLM(model="test-model", api_key="test-key", base_url="http://127.0.0.1:1/v1")
 
 
-def test_react_agent_turn_count_grows_with_each_question(monkeypatch, tmp_path):
+async def test_react_agent_turn_count_grows_with_each_question(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     llm = _make_llm(monkeypatch)
     llm.client = _FakeClient([[_Chunk(FINISH_TEXT)]])
@@ -75,9 +75,9 @@ def test_react_agent_turn_count_grows_with_each_question(monkeypatch, tmp_path):
 
     assert agent._turn_count == 0, "0 是 system prompt 的位置，不算一轮"
 
-    agent.run("问题一")
+    await agent.run("问题一")
     assert agent._turn_count == 1
-    agent.run("问题二")
+    await agent.run("问题二")
     assert agent._turn_count == 2
 
     # 短期记忆里：0=system，1=第一轮，2=第二轮
@@ -86,34 +86,34 @@ def test_react_agent_turn_count_grows_with_each_question(monkeypatch, tmp_path):
     assert agent._context._context_dict[2]["message"][0]["content"] == "问题二"
 
 
-def test_function_call_agent_turn_count_grows_with_each_question(monkeypatch, tmp_path):
+async def test_function_call_agent_turn_count_grows_with_each_question(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     llm = _make_llm(monkeypatch)
     llm.client = _FakeClient([[_Chunk(PLAIN_ANSWER)]])
     agent = FunctionCall(llm, max_steps=5)
 
     assert agent._turn_count == 0
-    agent.run("问题一")
-    agent.run("问题二")
+    await agent.run("问题一")
+    await agent.run("问题二")
 
     assert agent._turn_count == 2
     assert sorted(agent._context._context_dict.keys()) == [0, 1, 2]
 
 
-def test_clear_resets_turn_count(monkeypatch, tmp_path):
+async def test_clear_resets_turn_count(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     llm = _make_llm(monkeypatch)
     llm.client = _FakeClient([[_Chunk(FINISH_TEXT)]])
     agent = ReActAgent(llm, max_steps=5)
 
-    agent.run("问题一")
+    await agent.run("问题一")
     agent.clear()
 
     assert agent._turn_count == 0
     assert list(agent._context._context_dict.keys()) == [0]
 
 
-def test_over_capacity_context_actually_drops_old_turns(monkeypatch, tmp_path):
+async def test_over_capacity_context_actually_drops_old_turns(monkeypatch, tmp_path):
     """P0-1 真正修好之后的表现：轮次多了，旧的轮次会被丢掉。
 
     修之前 _turn_count 不自增 → 永远只有一轮 → 永远不触发截断 → 上下文无限涨。
@@ -127,7 +127,7 @@ def test_over_capacity_context_actually_drops_old_turns(monkeypatch, tmp_path):
 
     questions = 10
     for i in range(questions):
-        agent.run(f"问题{i}")
+        await agent.run(f"问题{i}")
 
     kept = list(agent._context._context_dict.keys())
     assert len(kept) < questions, f"旧轮次没有被丢掉：{kept}"

@@ -1,7 +1,7 @@
 # pytest tests/test_function_call.py
 
-from src.function_call.argument import Arg,Args,ParamType,Field
-from src.function_call.tool import tool_manager, ToolManager
+from src.tools.argument import Arg,Args,ParamType,Field
+from src.tools.tool import tool_manager, ToolManager
 import pytest
 
 # 1, 创建一个 ToolManger 全局实例
@@ -209,7 +209,7 @@ def test_argument_definition_rejects_missing_nested_schema():
         Arg(ty=ParamType.OBJECT)
 
 
-def test_tool_manager_execute_validates_before_calling_function():
+async def test_tool_manager_execute_validates_before_calling_function():
     manager = ToolManager()
     arguments = Args(
         q=Arg(ty=ParamType.STR, req=True, min_length=2),
@@ -224,13 +224,13 @@ def test_tool_manager_execute_validates_before_calling_function():
         return f"结果:{param['q']}"
 
     try:
-        assert manager.execute("stub_search", {"q": "天气"}) == "结果:天气"
+        assert await manager.execute("stub_search", {"q": "天气"}) == "结果:天气"
 
         with pytest.raises(ValueError, match="Missing required argument: q"):
-            manager.execute("stub_search", {})
+            await manager.execute("stub_search", {})
 
         with pytest.raises(ValueError, match="q is shorter than min_length"):
-            manager.execute("stub_search", {"q": "天"})
+            await manager.execute("stub_search", {"q": "天"})
     finally:
         manager.unregister("stub_search")
 

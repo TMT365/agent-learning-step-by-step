@@ -143,21 +143,21 @@ class TestInputBoxLooks:
 
         assert DEFAULT_PROMPT_TEXT == "> "
 
-    def test_非交互模式只打印提示符(self, monkeypatch):
+    async def test_非交互模式只打印提示符(self, monkeypatch):
         from src.ui import prompt as prompt_module
 
         console = _make_console()
         monkeypatch.setattr(prompt_module, "is_interactive", lambda: False)
         monkeypatch.setattr("builtins.input", lambda: "x")
 
-        prompt_module.InputBox(console=console).ask()
+        await prompt_module.InputBox(console=console).ask()
 
         out = console.file.getvalue()
         assert ">" in out
         assert "请输入" not in out
         assert "╭" not in out
 
-    def test_交互模式画rich输入框(self, monkeypatch):
+    async def test_交互模式画rich输入框(self, monkeypatch):
         """交互模式：「输入」标题 + 圆角边框，提示符只有一个 `>`。
 
         边框由 prompt_toolkit 绘制（保证文本在框内部），因此断言的是
@@ -180,15 +180,15 @@ class TestInputBoxLooks:
         assert prompt_module.BOX_TITLE == "输入"
 
         class FakeSession:
-            def prompt(self, *_args, **_kwargs):
+            async def prompt_async(self, *_args, **_kwargs):
                 return "hi"
 
         box = prompt_module.InputBox(console=console)
         monkeypatch.setattr(box, "_ensure_session", lambda: FakeSession())
-        assert box.ask() == "hi"
+        assert await box.ask() == "hi"
         assert console.file.getvalue() == "", "边框不该由 Rich 重复绘制"
 
-    def test_交互模式提示符里带大于号(self, monkeypatch):
+    async def test_交互模式提示符里带大于号(self, monkeypatch):
         """prompt_toolkit 收到的提示里应该有一个 >。"""
         from src.ui import prompt as prompt_module
 
@@ -197,15 +197,15 @@ class TestInputBoxLooks:
         seen: list[str] = []
 
         class FakeSession:
-            def prompt(self, message, *_args, **_kwargs):
+            async def prompt_async(self, message, *_args, **_kwargs):
                 seen.append(message)
                 return "hi"
 
         box = prompt_module.InputBox(console=_make_console())
         monkeypatch.setattr(box, "_ensure_session", lambda: FakeSession())
-        box.ask()
+        await box.ask()
 
-        assert seen, "应该调用过 session.prompt"
+        assert seen, "应该调用过 session.prompt_async"
         rendered = seen[0].__repr__() if not isinstance(seen[0], str) else seen[0]
         assert ">" in rendered
 
@@ -216,7 +216,7 @@ class TestInputBoxLooks:
 
 
 class TestInputBoxIsPersistent:
-    def test_同一个实例可以连续问多轮(self, monkeypatch):
+    async def test_同一个实例可以连续问多轮(self, monkeypatch):
         """输入框常驻：连续 ask() 复用同一个会话，历史不丢。"""
         from src.ui import prompt as prompt_module
 
@@ -226,7 +226,7 @@ class TestInputBoxIsPersistent:
             def __init__(self):
                 self.calls = 0
 
-            def prompt(self, *_args, **_kwargs):
+            async def prompt_async(self, *_args, **_kwargs):
                 self.calls += 1
                 return f"问题{self.calls}"
 
@@ -234,12 +234,12 @@ class TestInputBoxIsPersistent:
         session = FakeSession()
         monkeypatch.setattr(box, "_ensure_session", lambda: session)
 
-        assert box.ask() == "问题1"
-        assert box.ask() == "问题2"
-        assert box.ask() == "问题3"
+        assert await box.ask() == "问题1"
+        assert await box.ask() == "问题2"
+        assert await box.ask() == "问题3"
         assert session.calls == 3
 
-    def test_会话只创建一次(self, monkeypatch):
+    async def test_会话只创建一次(self, monkeypatch):
         from src.ui import prompt as prompt_module
 
         monkeypatch.setattr(prompt_module, "is_interactive", lambda: True)
@@ -247,7 +247,7 @@ class TestInputBoxIsPersistent:
         created: list[int] = []
 
         class FakeSession:
-            def prompt(self, *_args, **_kwargs):
+            async def prompt_async(self, *_args, **_kwargs):
                 return "x"
 
         box = prompt_module.InputBox(console=_make_console())
@@ -257,12 +257,12 @@ class TestInputBoxIsPersistent:
             return FakeSession()
 
         monkeypatch.setattr(box, "_ensure_session", fake_ensure)
-        box.ask()
-        box.ask()
+        await box.ask()
+        await box.ask()
 
         assert len(created) == 2  # 每次都调 _ensure_session，但它内部会复用
 
-    def test_模块级prompt复用同一个输入框(self, monkeypatch):
+    async def test_模块级prompt复用同一个输入框(self, monkeypatch):
         """模块级 prompt 是默认输入实现，多轮之间必须复用同一个 InputBox。"""
         import src.cli.app as app_module
         import src.ui.prompt as prompt_module
@@ -274,7 +274,7 @@ class TestInputBoxIsPersistent:
                 built.append(prompt_text)
                 self.prompt_text = prompt_text
 
-            def ask(self) -> str:
+            async def ask(self) -> str:
                 return "x"
 
         monkeypatch.setattr(prompt_module, "InputBox", FakeBox)
@@ -282,13 +282,13 @@ class TestInputBoxIsPersistent:
         # 模块级输入框是全局单例，测试之间会残留 —— 先归零
         monkeypatch.setattr(app_module, "_default_input_box", None)
 
-        app_module.prompt("> ")
-        app_module.prompt("> ")
-        app_module.prompt("> ")
+        await app_module.prompt("> ")
+        await app_module.prompt("> ")
+        await app_module.prompt("> ")
 
         assert len(built) == 1, "同样的提示文字不该重复创建输入框"
 
-    def test_提示文字变化才重建输入框(self, monkeypatch):
+    async def test_提示文字变化才重建输入框(self, monkeypatch):
         import src.cli.app as app_module
         import src.ui.prompt as prompt_module
 
@@ -299,7 +299,7 @@ class TestInputBoxIsPersistent:
                 built.append(prompt_text)
                 self.prompt_text = prompt_text
 
-            def ask(self) -> str:
+            async def ask(self) -> str:
                 return "x"
 
         monkeypatch.setattr(prompt_module, "InputBox", FakeBox)
@@ -307,20 +307,20 @@ class TestInputBoxIsPersistent:
         # 模块级输入框是全局单例，测试之间会残留 —— 先归零
         monkeypatch.setattr(app_module, "_default_input_box", None)
 
-        app_module.prompt("> ")
-        app_module.prompt("另一个提示")
+        await app_module.prompt("> ")
+        await app_module.prompt("另一个提示")
 
         assert built == ["> ", "另一个提示"]
 
 
 class TestChatAppKeepsTyping:
-    def test_提交后立刻能接着问下一轮(self, monkeypatch):
+    async def test_提交后立刻能接着问下一轮(self, monkeypatch):
         """第三轮需求：回车提交后，输入框立刻回到可输入状态。"""
         import src.cli.app as app_module
 
         asked: list[str] = []
 
-        def fake_prompt(text: str = "") -> str:
+        async def fake_prompt(text: str = "") -> str:
             asked.append(text)
             if len(asked) == 1:
                 return "第一个问题"
@@ -334,7 +334,7 @@ class TestChatAppKeepsTyping:
             def __init__(self):
                 self.questions: list[str] = []
 
-            def run(self, question: str) -> str:
+            async def run(self, question: str) -> str:
                 self.questions.append(question)
                 return "答案"
 
@@ -342,22 +342,22 @@ class TestChatAppKeepsTyping:
                 pass
 
         agent = FakeAgent()
-        app_module.ChatApp(agent, console=_make_console()).run()
+        await app_module.ChatApp(agent, console=_make_console()).run()
 
         assert agent.questions == ["第一个问题"]
         assert len(asked) == 2, "第一轮提交后应该立刻能输入第二轮"
 
-    def test_提示文字是大于号(self, monkeypatch):
+    async def test_提示文字是大于号(self, monkeypatch):
         import src.cli.app as app_module
 
         asked: list[str] = []
 
-        def fake_prompt(text: str = "") -> str:
+        async def fake_prompt(text: str = "") -> str:
             asked.append(text)
             return "q"
 
         monkeypatch.setattr(app_module, "prompt", fake_prompt)
 
-        app_module.ChatApp(object(), console=_make_console()).run()
+        await app_module.ChatApp(object(), console=_make_console()).run()
 
         assert asked == ["> "]

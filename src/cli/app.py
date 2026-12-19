@@ -28,6 +28,7 @@ from rich.console import Console
 from src.core.events import AgentEvent
 from src.ui.console import get_console
 from src.ui.renderer import Renderer
+import asyncio
 
 # 退出指令
 EXIT_COMMANDS = {"q", "quit", "exit"}
@@ -42,7 +43,7 @@ DEFAULT_PROMPT_TEXT = "> "
 _default_input_box = None
 
 
-def prompt(text: str = DEFAULT_PROMPT_TEXT) -> str:
+async def prompt(text: str = DEFAULT_PROMPT_TEXT) -> str:
     """读一行用户输入（模块级入口）。
 
     ----
@@ -64,7 +65,9 @@ def prompt(text: str = DEFAULT_PROMPT_TEXT) -> str:
 
     if _default_input_box is None or _default_input_box.prompt_text != text: #type:ignore
         _default_input_box = InputBox(prompt_text=text)
-    return _default_input_box.ask()
+
+    ask = await _default_input_box.ask()
+    return ask.strip()
 
 
 class SupportsRun(Protocol):
@@ -74,7 +77,7 @@ class SupportsRun(Protocol):
     也让测试能塞一个假 Agent 进来。
     """
 
-    def run(self, question: str) -> str: ...
+    async def run(self, question: str) -> str: ...
 
     def clear(self) -> None: ...
 
@@ -115,7 +118,7 @@ class ChatApp:
 
     # ---- 主循环 ----
 
-    def run(self) -> None:
+    async def run(self) -> None:
         """进入交互循环，直到用户退出。"""
         if self._renderer is not None:
             self._renderer.start()
@@ -125,7 +128,7 @@ class ChatApp:
 
             while True:
                 try:
-                    user_input = self._ask()
+                    user_input = await self._ask()
                 except (EOFError, KeyboardInterrupt):
                     # Ctrl-D / Ctrl-C：正常退出，不要喷一屏 traceback
                     self._console.print("\n[dim]再见。[/dim]")
@@ -144,7 +147,7 @@ class ChatApp:
                     self._console.print("[dim]上下文已清空。[/dim]")
                     continue
 
-                self._handle_turn(user_input)
+                await self._handle_turn(user_input)
         except KeyboardInterrupt:
             # 兜底：个别情况下 Ctrl-C 会落在上面的 try/except 之外
             # （比如正好在 print 里）。这里统一收口，不打印 traceback。
@@ -153,7 +156,7 @@ class ChatApp:
             if self._renderer is not None:
                 self._renderer.stop()
 
-    def _ask(self) -> str:
+    async def _ask(self) -> str:
         """读一行输入。
 
         ----
@@ -166,17 +169,20 @@ class ChatApp:
         """
         if self._renderer is not None:
             self._renderer.pause()
+
+        await asyncio.sleep(0.05)
+
         try:
             if self._input_box is not None:
-                text = self._input_box.ask()
+                text = await self._input_box.ask()
             else:
-                text = prompt(self._prompt_text)
+                text = await prompt(self._prompt_text)
             return text.strip()
         finally:
             if self._renderer is not None:
                 self._renderer.resume()
 
-    def _handle_turn(self, question: str) -> None:
+    async def _handle_turn(self, question: str) -> None:
         """处理一轮问答。
 
         异常在这里被兜住，避免一次失败就退出整个会话。
@@ -187,7 +193,7 @@ class ChatApp:
         语义上它中断的是**这一轮**（不是整个会话），所以处理完继续循环。
         """
         try:
-            self._agent.run(question)
+            await self._agent.run(question)
         except KeyboardInterrupt:
             self._abort_turn()
         except Exception as e:  # noqa: BLE001 —— 顶层交互循环需要兜住一切

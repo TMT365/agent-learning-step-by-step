@@ -2,7 +2,7 @@
 pytest -s tests/test_stream_response.py
 """
 from src.llm import LLM
-from src.function_call.tool import tool_manager
+from src.tools.tool import tool_manager
 from openai import Stream
 from openai.types.chat import ChatCompletionChunk
 llm = LLM()

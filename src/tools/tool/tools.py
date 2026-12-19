@@ -1,21 +1,15 @@
 """
 All function-calling tools used in the LLMM are defined and registered via the ToolManager class
-
-约定（与 src/function_call/errors.py 配套）：
-  1. 工具函数只返回**原生 Python 对象**（dict / list / 数字），序列化由
-     ToolManager.execute() 统一做 —— 避免"工具内部 dumps 一次、agent 层再 dumps 一次"。
-  2. 工具内部**不吞异常**：失败就 raise，由 execute() 翻译成 ToolError 子类。
-  3. docstring 里 'Args:' 之前的 '----' 分隔行不会进入 description（由 models.py 清洗）。
+ 异步工具调用
 """
 from typing import Any, List, Dict
 import openmeteo_requests
-import requests
+import httpx
 import requests_cache
 from retry_requests import retry
-import datetime,json
-from src.function_call.argument import Args, Field,ParamType
-
-from src.function_call.tool.models import tool_manager
+import datetime
+from src.tools.argument import Args, Field,ParamType
+from src.tools.tool.models import tool_manager
 
 # --------------------------------------------
 # get_latitude_and_longitude
@@ -27,7 +21,7 @@ class GeoParams(Args):
     language = Field(ParamType.STR, req=False, desc="By default, results are returned in English.")
 
 @tool_manager.register_tool(GeoParams())
-def get_latitude_and_longitude(param : dict[str,Any]) -> dict[str, Any]:
+async def get_latitude_and_longitude(param : dict[str,Any]) -> dict[str, Any]:
     """
     Get the current geographic coordinates (latitude and longitude) of a place by name.
 
@@ -59,9 +53,10 @@ def get_latitude_and_longitude(param : dict[str,Any]) -> dict[str, Any]:
     }
 
     try:
-        response = requests.get(url, params=params)
-        response.raise_for_status()
-        data = response.json()
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url, params=params)
+            response.raise_for_status()
+            data = response.json()
     except Exception as e:
         # 不吞异常：交给 execute() 翻译成 ToolExecutionError
         raise RuntimeError(f"Geocoding API 调用失败: {e}") from e
@@ -188,7 +183,6 @@ def get_weather(param : dict[str, Any]) -> List[Dict[str, Any]]:
 
     # 返回原生对象，序列化交给 ToolManager.execute()（避免双重编码）
     return answer_list
-
 
 # --------------------------------------------
 # search (SerpAPI)

@@ -138,7 +138,7 @@ class TestCoreLayerPurity:
             text = fh.read()
 
         forbidden = re.compile(
-            r"^\s*(?:from|import)\s+(?:rich|textual|src\.(?:agent|ui|llm|cli|function_call|memory))\b",
+            r"^\s*(?:from|import)\s+(?:rich|textual|src\.(?:agent|ui|llm|cli|tools|memory))\b",
             re.MULTILINE,
         )
         offenders = forbidden.findall(text)

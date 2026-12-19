@@ -1,13 +1,13 @@
 import json,re
 from typing import Any, Callable, Generator, Iterable, Iterator
-from src.function_call.argument.models import Arguments
-from src.function_call.errors import (
+from src.tools.argument.models import Arguments
+from src.tools.errors import (
     InvalidArgumentsError,
     ToolError,
     ToolExecutionError,
     ToolNotFoundError,
 )
-import inspect
+import inspect, asyncio
 
 block_markers = re.compile(r"^(Args|Arguments|Parameters|Returns|Yields|Raises|Examples?|Note|Notes|:param|:return):",re.IGNORECASE)
 
@@ -138,7 +138,7 @@ class ToolManager:
             return result
         return json.dumps(result, ensure_ascii=False, default=str)
 
-    def execute(self, name: str, arguments: dict[str, Any]) -> str:
+    async def execute(self, name: str, arguments: dict[str, Any]) -> str:
         """执行工具。
 
         返回值：一段 JSON 文本。
@@ -164,7 +164,10 @@ class ToolManager:
 
         # ② 工具本体执行失败 = 工具/网络自己的问题
         try:
-            result = func(validated)
+            if inspect.iscoroutinefunction(func):
+                result = await func(validated)
+            else:
+                result = await asyncio.to_thread(func,validated)
         except ToolError:
             raise
         except Exception as e:

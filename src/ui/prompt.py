@@ -51,6 +51,7 @@ from functools import partial
 from typing import Any
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.filters import to_filter
 from prompt_toolkit.formatted_text import HTML, Template
 from prompt_toolkit.layout.containers import (
     ConditionalContainer,
@@ -174,6 +175,12 @@ class _TitledSession(PromptSession):
     失败容忍：任何一步不符合预期就原样返回 super() 的结果 ——
     最坏情况是没有标题的方角边框（``show_frame=True`` 的原生效果），
     输入功能不受影响。
+
+    坑（异步改造时踩的）：边框挂在一个**读 ``self.show_frame`` 的动态条件**上，
+    而 ``prompt_toolkit`` 的 ``prompt_async()`` 默认 ``show_frame=False``
+    （同步的 ``prompt()`` 默认 ``None``，不会覆盖会话设置），调用时会把
+    ``self.show_frame`` 改成 False —— 于是整个输入框连边框一起不渲染。
+    这里的做法是把条件固定下来，并且调用处显式传 ``show_frame=True``。
     """
 
     frame_title: str = BOX_TITLE
@@ -194,9 +201,19 @@ class _TitledSession(PromptSession):
             mid = frame_hsplit.children[1]
             body = mid.children[1]  # DynamicContainer(<输入区>)
 
+            # 边框的显示条件在这里**固定**成建会话时的取值，不再用 prompt_toolkit
+            # 那个动态条件（``first.filter``）。
+            #
+            # 为什么：动态条件读的是 ``self.show_frame``，而 ``PromptSession.prompt_async()``
+            # 的 ``show_frame`` 默认值是 **False**（同步的 ``prompt()`` 默认是 ``None``），
+            # 调用时会把会话的 ``self.show_frame`` 覆盖成 False。边框正挂在这个条件上，
+            # 一被覆盖，**整个输入框连边框一起整块不渲染** —— 表现为终端里只剩一行
+            # ``> ``，自定义圆角框凭空消失。
+            frame_filter = to_filter(self.show_frame)
+
             children[0] = ConditionalContainer(
                 content=_RichFrame(body, title=self.frame_title),
-                filter=first.filter,
+                filter=frame_filter,
                 alternative_content=first.alternative_content,
             )
             layout.container = HSplit(children)
@@ -213,10 +230,6 @@ class _TitledSession(PromptSession):
 @dataclass
 class InputBox:
     """终端输入框。
-
-    它**不持有** Live —— 由调用方（ChatApp）在读输入前后负责停止 / 启动 Live。这样职责边界清楚：输入框只管「问一句、拿到答案」。
-
-    交互模式下它是**常驻**的：一次创建、反复 ``ask()``，所以 prompt_toolkit 的编辑历史能跨轮保留。
     """
 
     console: Console | None = None
@@ -260,7 +273,7 @@ class InputBox:
 
     # ---- 对外 ----
 
-    def ask(self) -> str:
+    async def ask(self) -> str:
         """显示输入框并读一行，返回用户输入（已 strip）。
 
         交互模式下：圆角边框 + 标题「输入」，``>`` 提示符后直接编辑，
@@ -282,7 +295,15 @@ class InputBox:
             self._render_inline()
             return input().strip()
 
-        return session.prompt(HTML(f"<ansicyan><b>{self.prompt_text}</b></ansicyan>")).strip()
+
+        # ``show_frame=True`` 必须显式传：``prompt_async()`` 的默认值是 False
+        # （同步的 ``prompt()`` 默认 None），不传就会把会话的 show_frame 覆盖掉，
+        # 导致边框整块不渲染。
+        result = await session.prompt_async(
+            HTML(f"<ansicyan><b>{self.prompt_text}</b></ansicyan>"),
+            show_frame=True,
+        )
+        return result.strip()
 
 
 __all__ = ["InputBox", "PROMPT_TEXT", "CARET", "BOX_TITLE"]

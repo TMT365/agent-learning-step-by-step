@@ -1,14 +1,14 @@
 """把 golden set 接进 pytest，让它成为回归网的一部分。
 
 单独跑：python evals/run_golden.py
-在这里跑：python -m pytest tests/test_golden_set.py -q
+在这里跑：python -m pytest tests/Agent/test_golden_set.py -q
 """
 import importlib.util
 from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 GOLDEN_FILE = ROOT / "evals" / "golden_set.yaml"
 
 
@@ -46,12 +46,12 @@ def test_golden_cases_have_expected_keys():
         assert ids.count(case["id"]) == 1, f"case id 重复: {case['id']}"
 
 
-def test_golden_set_all_pass():
+async def test_golden_set_all_pass():
     """跑完整 golden set，任何一条不过都算失败。"""
     runner = _load_runner()
     failures = []
     for case in _load_cases():
-        result = runner.run_case(case)
+        result = await runner.run_case(case)
         if not result["ok"]:
             failures.append(f"{result['id']}: " + "; ".join(result["failures"]))
     assert not failures, "golden set 未全部通过:\n" + "\n".join(failures)

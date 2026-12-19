@@ -1,7 +1,7 @@
 """
 search() 工具的回归测试（不联网，用假的 serpapi client）。
 
-注意：这里的工具实现在 src/function_call/tool/tools.py，
+注意：这里的工具实现在 src/tools/tool/tools.py，
 跟老架构不一样了：
     - 老代码：search("问题") 直接返回字符串
     - 现在：search(param: dict) 返回 {"query": ..., "answer": ...}，
@@ -11,9 +11,9 @@ search() 工具的回归测试（不联网，用假的 serpapi client）。
 import serpapi
 import pytest
 
-from src.function_call.tool import tool_manager
-from src.function_call.tool import tools as tools_module
-from src.function_call.errors import ToolExecutionError
+from src.tools.tool import tool_manager
+from src.tools.tool import tools as tools_module
+from src.tools.errors import ToolExecutionError
 
 
 class FakeSerpClient:
@@ -117,23 +117,23 @@ def test_search_is_registered_with_required_query():
     assert schema["properties"]["query"]["type"] == "string"
 
 
-def test_execute_wraps_search_failure_into_tool_error(fake_client):
+async def test_execute_wraps_search_failure_into_tool_error(fake_client):
     """工具内部的异常不能直接冒到 agent 层，必须翻译成 ToolError，
     否则 agent 只能笼统地知道"失败了"，不知道该改什么。"""
     fake_client({"error": "quota exceeded"})
 
     with pytest.raises(ToolExecutionError) as excinfo:
-        tool_manager.execute("search", {"query": "问题"})
+        await tool_manager.execute("search", {"query": "问题"})
 
     assert excinfo.value.kind == "tool_execution_failed"
     assert "quota exceeded" in str(excinfo.value)
 
 
-def test_execute_returns_json_without_double_encoding(fake_client):
+async def test_execute_returns_json_without_double_encoding(fake_client):
     """execute() 统一序列化；str 类型原样透传，其它走 json.dumps。"""
     fake_client({"answer_box": {"answer": "42"}})
 
-    result = tool_manager.execute("search", {"query": "问题"})
+    result = await tool_manager.execute("search", {"query": "问题"})
 
     # 是一段 JSON 文本，而且只编了一层
     assert result.startswith("{") and result.endswith("}")

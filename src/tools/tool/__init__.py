@@ -4,7 +4,7 @@ from . import tools  # noqa: F401
 
 from .models import tool_manager, ToolManager
 
-# 错误分类对外暴露，agent 层可以直接 from src.function_call.tool import ToolError
+# 错误分类对外暴露，agent 层可以直接 from src.tools.tool import ToolError
 from ..errors import (
     ToolError,
     ToolNotFoundError,

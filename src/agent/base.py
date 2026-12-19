@@ -10,7 +10,13 @@ from openai.types.chat import ChatCompletionMessageParam
 EventSink = Callable[[AgentEvent], None]
 
 class Agent:
-    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3,history_turns: int = 10,event_sink: EventSink | None = None):
+    def __init__(self, llm: LLM, max_steps: int = 5, max_retry_count: int = 3, history_turns: int = 10,
+                 event_sink: EventSink | None = None,
+                 long_term_memory: LongTermMemory | None = None):
+        """
+        :param long_term_memory: 可选的长期记忆实例。不传时沿用默认的 ``./memory/memory.json``；
+            多会话宿主（如 Web 适配层）可以注入独立的实例，避免互相串写。
+        """
         self._llm = llm
         self._max_steps = max_steps
         self._max_retry_count = max_retry_count
@@ -20,10 +26,13 @@ class Agent:
         # 既能当普通库被别的项目引用，现有测试也完全不受影响。
         self._event_sink = event_sink
 
-        try:
-            self._long_memory: LongTermMemory = LongTermMemory()
-        except AgentMemoryError as e:
-            self._notify(EventType.ERROR, str(e))
+        if long_term_memory is not None:
+            self._long_memory: LongTermMemory = long_term_memory
+        else:
+            try:
+                self._long_memory = LongTermMemory()
+            except AgentMemoryError as e:
+                self._notify(EventType.ERROR, str(e))
 
         self._history: list[ChatCompletionMessageParam] = []
 

@@ -9,8 +9,8 @@ from typing import Any
 from src.core.events import (
     EventType,
 )
-from src.memory import Memory
-from src.function_call.tool import tool_manager, ToolError
+from src.memory import Memory, LongTermMemory
+from src.tools.tool import tool_manager, ToolError
 from src.llm import LLM
 from .base import Agent, EventSink
 
@@ -365,10 +365,12 @@ class ReActAgent(Agent):
         "answer": (EventType.ANSWER, "answer"),
     }
 
-    def __init__(self, client: LLM, max_steps: int = 5,max_retry_count: int = 3, history_turns: int = 10,
-            event_sink: EventSink | None = None):
+    def __init__(self, client: LLM, max_steps: int = 5, max_retry_count: int = 3, history_turns: int = 10,
+            event_sink: EventSink | None = None,
+            long_term_memory: LongTermMemory | None = None):
 
-        super().__init__(client,max_steps,max_retry_count,history_turns,event_sink)
+        super().__init__(client, max_steps, max_retry_count, history_turns, event_sink,
+                         long_term_memory=long_term_memory)
 
         # 历史渲染成文本后填进模板的 {history} 占位符（没历史就是空串）
         history_text = self._format_history(self._history)
@@ -388,7 +390,7 @@ class ReActAgent(Agent):
         self._finalized_streams: set[str] = set()
 
 
-    def run(self, question: str) -> str:
+    async def run(self, question: str) -> str:
         """
         **ReActAgent** 真正地执行部分，用户输入一个 **question** 后，经过循环模型不断 Thought 和完善信息。
         :param question: 用户输入的一个简单的问题
@@ -476,7 +478,7 @@ class ReActAgent(Agent):
             error_message: str = ""
             try:
                 payload = self._decode_tool_args(tool_name, tool_args)
-                observation = tool_manager.execute(tool_name, payload)
+                observation = await tool_manager.execute(tool_name, payload)
                 # 成功执行了一次工具 → 失败计数清零
                 # （以前是整场累计，等于整场只允许 3 次失误，哪怕中间成功过）
                 failure_count = 0

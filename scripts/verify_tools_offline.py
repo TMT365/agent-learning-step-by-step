@@ -9,9 +9,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.function_call.tool import tool_manager
-from src.function_call.tool import tools as tools_mod
-from src.function_call.errors import ToolExecutionError
+from src.tools.tool import tool_manager
+from src.tools.tool import tools as tools_mod
+from src.tools.errors import ToolExecutionError
 
 FAILED = []
 

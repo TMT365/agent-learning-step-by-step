@@ -135,21 +135,21 @@ class TestToolFailureIsVisible:
             else:
                 yield "Action: Finish[放弃]\n"
 
-    def test_工具失败会发出error事件(self):
+    async def test_工具失败会发出error事件(self):
         recorder = RecordingRenderer()
         agent = ReActAgent(self._FailingLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("问题")
+        await agent.run("问题")
 
         errors = recorder.of_type(EventType.ERROR)
         assert errors, "工具失败必须发 ERROR 事件，否则用户看不到原因"
         assert "no_such_tool_xyz" in errors[0].text
         assert errors[0].meta.get("tool_name") == "no_such_tool_xyz"
 
-    def test_工具失败后仍然有工具结果事件(self):
+    async def test_工具失败后仍然有工具结果事件(self):
         """失败也要走完 TOOL_CALL → TOOL_RESULT，让 UI 把卡片收尾。"""
         recorder = RecordingRenderer()
         agent = ReActAgent(self._FailingLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("问题")
+        await agent.run("问题")
 
         results = recorder.of_type(EventType.TOOL_RESULT)
         assert results
@@ -173,8 +173,8 @@ def _register_fake_tools() -> None:
     if _registered:
         return
 
-    from src.function_call.argument import Args, Field, ParamType
-    from src.function_call.tool import tool_manager
+    from src.tools.argument import Args, Field, ParamType
+    from src.tools.tool import tool_manager
 
     class FakeGeoParams(Args):
         name = Field(ParamType.STR, req=True, desc="The name of the location.")
@@ -186,11 +186,11 @@ def _register_fake_tools() -> None:
 
     class FakeWeatherParams(Args):
         latitude = Field(ParamType.ARRAY, req=True, desc="Latitudes.",
-                         inner_argument=Field(ParamType.FLOAT, req=True, desc="lat"))
+                    inner_argument=Field(ParamType.FLOAT, req=True, desc="lat"))
         longitude = Field(ParamType.ARRAY, req=True, desc="Longitudes.",
-                          inner_argument=Field(ParamType.FLOAT, req=True, desc="lon"))
+                    inner_argument=Field(ParamType.FLOAT, req=True, desc="lon"))
         current = Field(ParamType.ARRAY, req=True, desc="Weather variables.",
-                        inner_argument=Field(ParamType.STR, req=True, desc="var"))
+                    inner_argument=Field(ParamType.STR, req=True, desc="var"))
 
     @tool_manager.register_tool(FakeWeatherParams())
     def fake_weather_lookup(param: dict) -> dict:
@@ -205,7 +205,7 @@ def _register_fake_tools() -> None:
 class TestEndToEndWrongSyntax:
     """复现线上的真实故障：模型写 ``tool[name: Beijing]`` 而不是 JSON。"""
 
-    def test_key_value语法仍然把正确参数交给工具(self):
+    async def test_key_value语法仍然把正确参数交给工具(self):
         _register_fake_tools()
         from src.agent.react import ReActAgent
 
@@ -226,7 +226,7 @@ class TestEndToEndWrongSyntax:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        answer = agent.run("北京天气如何")
+        answer = await agent.run("北京天气如何")
 
         assert answer == "查到了"
 
@@ -238,7 +238,7 @@ class TestEndToEndWrongSyntax:
         # 工具真的收到了 {"name": "Beijing"}，而不是 {"name": "name: Beijing"}
         assert '"name": "Beijing"' in results[0].text.replace("'", '"')
 
-    def test_数组参数按schema强制类型(self):
+    async def test_数组参数按schema强制类型(self):
         _register_fake_tools()
         from src.agent.react import ReActAgent
 
@@ -256,7 +256,7 @@ class TestEndToEndWrongSyntax:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("天气")
+        await agent.run("天气")
 
         results = recorder.of_type(EventType.TOOL_RESULT)
         assert results and results[0].meta.get("ok") is True, results and results[0].text
@@ -284,7 +284,7 @@ class TestInputBox:
         assert PROMPT_TEXT.strip() == ">"
         assert "请输入" not in PROMPT_TEXT
 
-    def test_非交互模式直接读标准输入(self, monkeypatch):
+    async def test_非交互模式直接读标准输入(self, monkeypatch):
         """没有 tty 时（管道 / CI）不能去碰 prompt_toolkit。"""
         from src.ui import prompt as prompt_module
 
@@ -292,21 +292,21 @@ class TestInputBox:
         monkeypatch.setattr("builtins.input", lambda: "  你好  ")
 
         box = prompt_module.InputBox(console=_make_console())
-        assert box.ask() == "你好"
+        assert await box.ask() == "你好"
 
-    def test_非交互模式会打印提示符(self, monkeypatch):
+    async def test_非交互模式会打印提示符(self, monkeypatch):
         from src.ui import prompt as prompt_module
 
         console = _make_console()
         monkeypatch.setattr(prompt_module, "is_interactive", lambda: False)
         monkeypatch.setattr("builtins.input", lambda: "x")
 
-        prompt_module.InputBox(console=console).ask()
+        await prompt_module.InputBox(console=console).ask()
         output = console.file.getvalue()
         assert ">" in output
         assert "请输入" not in output
 
-    def test_交互模式画rich输入框(self, monkeypatch):
+    async def test_交互模式画rich输入框(self, monkeypatch):
         """交互模式：边框和输入行由 prompt_toolkit 同一次渲染产出，文本在框内部。
 
         注意这里**不能**断言 console 上有边框 —— 新版边框由 prompt_toolkit
@@ -339,14 +339,14 @@ class TestInputBox:
 
         # 3) 交互模式下 Rich console 不应重复画框（否则又变成框外一行）
         class FakeSession:
-            def prompt(self, *_args, **_kwargs):
+            async def prompt_async(self, *_args, **_kwargs):
                 return "  hi  "
 
         monkeypatch.setattr(box, "_ensure_session", lambda: FakeSession())
-        assert box.ask() == "hi"
+        assert await box.ask() == "hi"
         assert console.file.getvalue() == "", "边框不该再由 Rich 重复绘制"
 
-    def test_交互模式输入框只画一次(self, monkeypatch):
+    async def test_交互模式输入框只画一次(self, monkeypatch):
         """输入框常驻：连续问几轮，prompt_toolkit 会话只创建一次。"""
         from src.ui import prompt as prompt_module
 
@@ -356,7 +356,7 @@ class TestInputBox:
         created = []
 
         class FakeSession:
-            def prompt(self, *_args, **_kwargs):
+            async def prompt_async(self, *_args, **_kwargs):
                 return "hi"
 
         box = prompt_module.InputBox(console=console)
@@ -368,14 +368,14 @@ class TestInputBox:
 
         monkeypatch.setattr(box, "_ensure_session", fake_ensure)
 
-        box.ask()
-        box.ask()
-        box.ask()
+        await box.ask()
+        await box.ask()
+        await box.ask()
 
         assert len(created) == 1, "会话应当常驻，只创建一次"
         assert console.file.getvalue() == "", "Rich console 不该参与画输入框"
 
-    def test_交互模式连续多轮复用同一个会话(self, monkeypatch):
+    async def test_交互模式连续多轮复用同一个会话(self, monkeypatch):
         """输入框常驻：连续问几轮都走同一个 prompt_toolkit 会话（历史不丢）。"""
         from src.ui import prompt as prompt_module
 
@@ -386,7 +386,7 @@ class TestInputBox:
             def __init__(self):
                 self.calls = 0
 
-            def prompt(self, *_args, **_kwargs):
+            async def prompt_async(self, *_args, **_kwargs):
                 self.calls += 1
                 return f"问题{self.calls}"
 
@@ -394,12 +394,12 @@ class TestInputBox:
         session = FakeSession()
         monkeypatch.setattr(box, "_ensure_session", lambda: session)
 
-        assert box.ask() == "问题1"
-        assert box.ask() == "问题2"
-        assert box.ask() == "问题3"
+        assert await box.ask() == "问题1"
+        assert await box.ask() == "问题2"
+        assert await box.ask() == "问题3"
         assert session.calls == 3
 
-    def test_拿不到会话时退回标准输入(self, monkeypatch):
+    async def test_拿不到会话时退回标准输入(self, monkeypatch):
         from src.ui import prompt as prompt_module
 
         monkeypatch.setattr(prompt_module, "is_interactive", lambda: True)
@@ -408,7 +408,7 @@ class TestInputBox:
         box = prompt_module.InputBox(console=_make_console())
         monkeypatch.setattr(box, "_ensure_session", lambda: None)
 
-        assert box.ask() == "fallback"
+        assert await box.ask() == "fallback"
 
 
 class TestPauseResumeCoordination:
@@ -427,18 +427,18 @@ class TestPauseResumeCoordination:
             self.resume_calls += 1
 
     class _FakeAgent:
-        def run(self, question: str) -> str:
+        async def run(self, question: str) -> str:
             return question
 
         def clear(self) -> None:
             pass
 
-    def test_读输入前pause读完resume(self, monkeypatch):
+    async def test_读输入前pause读完resume(self, monkeypatch):
         import src.cli.app as app_module
 
         queue = ["你好", "q"]
 
-        def fake_prompt(text: str = "") -> str:
+        async def fake_prompt(text: str = "") -> str:
             if not queue:
                 raise EOFError
             return queue.pop(0)
@@ -446,26 +446,26 @@ class TestPauseResumeCoordination:
         monkeypatch.setattr(app_module, "prompt", fake_prompt)
 
         renderer = self._SpyRenderer()
-        app_module.ChatApp(self._FakeAgent(), renderer, _make_console()).run()
+        await app_module.ChatApp(self._FakeAgent(), renderer, _make_console()).run()
 
         assert renderer.pause_calls >= 1
         assert renderer.resume_calls == renderer.pause_calls
 
-    def test_输入异常也要resume(self, monkeypatch):
+    async def test_输入异常也要resume(self, monkeypatch):
         """输入抛异常时终端必须被放回去，否则动态区永远不再刷新。"""
         import src.cli.app as app_module
 
-        def boom(text: str = "") -> str:
+        async def boom(text: str = "") -> str:
             raise EOFError
 
         monkeypatch.setattr(app_module, "prompt", boom)
 
         renderer = self._SpyRenderer()
-        app_module.ChatApp(self._FakeAgent(), renderer, _make_console()).run()
+        await app_module.ChatApp(self._FakeAgent(), renderer, _make_console()).run()
 
         assert renderer.pause_calls == renderer.resume_calls == 1
 
-    def test_模块级prompt默认走输入框(self, monkeypatch):
+    async def test_模块级prompt默认走输入框(self, monkeypatch):
         """模块级 prompt 是默认输入实现，测试要能替换它。"""
         import src.cli.app as app_module
         import src.ui.prompt as prompt_module
@@ -476,9 +476,9 @@ class TestPauseResumeCoordination:
             def __init__(self, prompt_text: str = ""):
                 calls.append(prompt_text)
 
-            def ask(self) -> str:
+            async def ask(self) -> str:
                 return "x"
 
         monkeypatch.setattr(prompt_module, "InputBox", FakeBox)
-        assert app_module.prompt("提示语") == "x"
+        assert await app_module.prompt("提示语") == "x"
         assert calls == ["提示语"]

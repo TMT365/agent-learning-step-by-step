@@ -2,10 +2,6 @@
 回归测试：LLM 流式重试时，**失败那一次已经吐出去的内容必须作废**。
 
 ⚠️ 为什么重写这个测试：
-    上一版（tests/Bugs/test_stream_retry_duplicate_concat.py）是**自证的** ——
-    它自己写了一个 FlakyLLM、又自己写了一遍「重试前清空」的循环，
-    然后断言自己那几行代码。整个文件没有 import 过 src/llm/llm.py，
-    产品代码改坏了它照样绿灯。
 
     这一版直接驱动**真实的 src/llm/llm.py**（只把传输层 client 换成假的），
     再驱动真实的 FunctionCall agent 和真实的 ChatView。
@@ -129,7 +125,7 @@ def test_think_stream_calls_on_retry_and_content_can_be_discarded(monkeypatch):
 # Agent 层（真实 FunctionCall + 真实 LLM）
 # --------------------------------------------------------------------------
 
-def test_function_call_agent_answer_has_no_duplicated_content(monkeypatch, tmp_path):
+async def test_function_call_agent_answer_has_no_duplicated_content(monkeypatch, tmp_path):
     """agent 收集到的答案不能把两次尝试的内容拼在一起。"""
     monkeypatch.chdir(tmp_path)  # 长期记忆落在 cwd，隔离到临时目录
     llm = _make_llm(monkeypatch)
@@ -140,13 +136,13 @@ def test_function_call_agent_answer_has_no_duplicated_content(monkeypatch, tmp_p
     recorder = RecordingRenderer()
     agent = FunctionCall(llm, max_steps=3, event_sink=recorder.emit)
 
-    answer = agent.run("你好")
+    answer = await agent.run("你好")
 
     assert "A" not in answer
     assert answer == "B" * 20
 
 
-def test_function_call_agent_emits_stream_reset_on_retry(monkeypatch, tmp_path):
+async def test_function_call_agent_emits_stream_reset_on_retry(monkeypatch, tmp_path):
     """重试时必须给 UI 发「本轮重来」信号，否则屏幕上会留着失败那次的半截内容。"""
     monkeypatch.chdir(tmp_path)
     llm = _make_llm(monkeypatch)
@@ -157,7 +153,7 @@ def test_function_call_agent_emits_stream_reset_on_retry(monkeypatch, tmp_path):
     recorder = RecordingRenderer()
     agent = FunctionCall(llm, max_steps=3, event_sink=recorder.emit)
 
-    agent.run("你好")
+    await agent.run("你好")
 
     resets = recorder.of_type(EventType.STREAM_RESET)
     assert len(resets) == 1

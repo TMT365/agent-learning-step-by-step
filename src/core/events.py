@@ -4,7 +4,7 @@
 这个模块刻意做到「零依赖」：
     - 只用标准库（dataclasses / enum / typing）
     - 不 import rich / textual
-    - 不 import src.agent / src.llm / src.function_call
+    - 不 import src.agent / src.llm / src.tools
     - 不做任何 IO
 
 为什么放在 src/core 而不是 src/ui：
@@ -90,7 +90,7 @@ META_DURATION_MS = "duration_ms"
 """耗时毫秒数（TOOL_RESULT 用）。"""
 
 META_ERROR_KIND = "error_kind"
-"""错误分类（ERROR / TOOL_RESULT 用），对应 function_call.errors 里的 kind。"""
+"""错误分类（ERROR / TOOL_RESULT 用），对应 tools.errors 里的 kind。"""
 
 META_STEP = "step"
 """当前是第几步（从 1 开始）。"""

@@ -7,7 +7,7 @@
 
     1. 一轮之内被中断 → 只中断这一轮，会话继续；
     2. 中断必须清掉「未终结的流式块」—— 流式 id 每轮复用（answer:1），
-       不清就会让下一轮的内容续写到上一轮被中断的半截输出上；
+        不清就会让下一轮的内容续写到上一轮被中断的半截输出上；
     3. 入口 ``main()`` 兜底，返回退出码而不是抛 traceback。
 """
 from __future__ import annotations
@@ -40,7 +40,7 @@ class InterruptOnceAgent:
     def __init__(self) -> None:
         self.calls = 0
 
-    def run(self, question: str) -> str:
+    async def run(self, question: str) -> str:
         self.calls += 1
         if self.calls == 1:
             raise KeyboardInterrupt
@@ -93,7 +93,7 @@ def queue_prompt(monkeypatch):
     def install(items):
         text = iter(items)
 
-        def fake_prompt(*_args, **_kwargs) -> str:
+        async def fake_prompt(*_args, **_kwargs) -> str:
             return next(text)
 
         monkeypatch.setattr(app_module, "prompt", fake_prompt)
@@ -102,36 +102,36 @@ def queue_prompt(monkeypatch):
 
 
 class TestInTurnInterrupt:
-    def test_一轮内中断打印提示且不打印traceback(self, console, queue_prompt):
+    async def test_一轮内中断打印提示且不打印traceback(self, console, queue_prompt):
         agent = InterruptOnceAgent()
         queue_prompt(["第一问", "q"])
-        ChatApp(agent, SpyRenderer(), console=console).run()
+        await ChatApp(agent, SpyRenderer(), console=console).run()
 
         out = buffer_text(console)
         assert "已中断" in out
         assert "Traceback" not in out
         assert "KeyboardInterrupt" not in out
 
-    def test_中断后会话继续能处理下一轮(self, console, queue_prompt):
+    async def test_中断后会话继续能处理下一轮(self, console, queue_prompt):
         agent = InterruptOnceAgent()
         queue_prompt(["第一问", "第二问", "q"])
-        ChatApp(agent, SpyRenderer(), console=console).run()
+        await ChatApp(agent, SpyRenderer(), console=console).run()
 
         # 第一轮被中断，第二轮照常执行
         assert agent.calls == 2
 
-    def test_中断会通知renderer_abort(self, console, queue_prompt):
+    async def test_中断会通知renderer_abort(self, console, queue_prompt):
         renderer = SpyRenderer()
         queue_prompt(["第一问", "q"])
-        ChatApp(InterruptOnceAgent(), renderer, console=console).run()
+        await ChatApp(InterruptOnceAgent(), renderer, console=console).run()
 
         assert renderer.aborted == 1
         # 中断之后输入框仍然要走 pause/resume 协调
         assert renderer.paused == renderer.resumed
 
-    def test_没有renderer时中断也不炸(self, console, queue_prompt):
+    async def test_没有renderer时中断也不炸(self, console, queue_prompt):
         queue_prompt(["第一问", "q"])
-        ChatApp(InterruptOnceAgent(), None, console=console).run()
+        await ChatApp(InterruptOnceAgent(), None, console=console).run()
         assert "已中断" in buffer_text(console)
 
 
@@ -168,32 +168,44 @@ class TestAbortDiscardsStream:
 
 
 class TestEntryPointExitCode:
-    def test_main在Ctrl_C时返回130(self, monkeypatch):
+    @staticmethod
+    async def _raise_keyboard_interrupt(self):
+        raise KeyboardInterrupt
+
+    @staticmethod
+    async def _raise_eof(self):
+        raise EOFError
+
+    @staticmethod
+    async def _ok(self):
+        return None
+
+    async def test_main在Ctrl_C时返回130(self, monkeypatch):
         from src.cli import react_app
 
         monkeypatch.setattr(react_app, "build_renderer", lambda: SpyRenderer())
         monkeypatch.setattr(react_app, "build_agent", lambda renderer: InterruptOnceAgent())
-        monkeypatch.setattr(ChatApp, "run", lambda self: (_ for _ in ()).throw(KeyboardInterrupt))
+        monkeypatch.setattr(ChatApp, "run", TestEntryPointExitCode._raise_keyboard_interrupt)
 
-        assert react_app.main() == 130
+        assert await react_app.main() == 130
 
-    def test_main在EOF时返回0(self, monkeypatch):
+    async def test_main在EOF时返回0(self, monkeypatch):
         from src.cli import react_app
 
         monkeypatch.setattr(react_app, "build_renderer", lambda: SpyRenderer())
         monkeypatch.setattr(react_app, "build_agent", lambda renderer: InterruptOnceAgent())
-        monkeypatch.setattr(ChatApp, "run", lambda self: (_ for _ in ()).throw(EOFError))
+        monkeypatch.setattr(ChatApp, "run", TestEntryPointExitCode._raise_eof)
 
-        assert react_app.main() == 0
+        assert await react_app.main() == 0
 
-    def test_main正常结束返回0(self, monkeypatch):
+    async def test_main正常结束返回0(self, monkeypatch):
         from src.cli import fun_call_app
 
         monkeypatch.setattr(fun_call_app, "build_renderer", lambda: SpyRenderer())
         monkeypatch.setattr(fun_call_app, "build_agent", lambda renderer: InterruptOnceAgent())
-        monkeypatch.setattr(ChatApp, "run", lambda self: None)
+        monkeypatch.setattr(ChatApp, "run", TestEntryPointExitCode._ok)
 
-        assert fun_call_app.main() == 0
+        assert await fun_call_app.main() == 0
 
 
 class ScriptedLLM:
@@ -212,7 +224,7 @@ class ScriptedLLM:
 
 
 class TestFinalizedStreamsPerTurn:
-    def test_第二轮走纯文本兜底时答案也能发出事件(self, tmp_path, monkeypatch):
+    async def test_第二轮走纯文本兜底时答案也能发出事件(self, tmp_path, monkeypatch):
         """回归：``_finalized_streams`` 不清空会吞掉后续轮次的最终答案。
 
         流式 id 里带 step（``answer:1``），而 step 每轮从 1 重新数。
@@ -239,7 +251,7 @@ class TestFinalizedStreamsPerTurn:
 
         agent = ReActAgent(llm, max_steps=3, event_sink=sink)
 
-        assert agent.run("问一") == "第一轮答案"
-        assert agent.run("问二") == "最终答案是 42"
+        assert await agent.run("问一") == "第一轮答案"
+        assert await agent.run("问二") == "最终答案是 42"
         assert "第一轮答案" in answers
         assert "最终答案是 42" in answers, f"第二轮的答案没有发事件，实际收到：{answers}"

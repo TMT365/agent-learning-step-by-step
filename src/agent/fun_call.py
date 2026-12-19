@@ -7,7 +7,7 @@ from src.core.events import (
     EventType,
 )
 from src.llm import LLM
-from src.function_call.tool import tool_manager, ToolError
+from src.tools.tool import tool_manager, ToolError
 from .base import Agent, EventSink
 from src.memory import Memory
 from typing import Any
@@ -66,7 +66,7 @@ class FunctionCall(Agent):
             "content": system_memory
         },4096)
 
-    def run(self, question: str) -> str:
+    async def run(self, question: str) -> str:
         """
         分流式和非流式解析 function call 的 response
         """
@@ -106,7 +106,7 @@ class FunctionCall(Agent):
 
                     # 统一出口：成功 → 工具结果 JSON；失败 → 结构化 error JSON
                     started = time.perf_counter()
-                    answer, ok = FunctionCall._invoke_tool(function_name, args)
+                    answer, ok =  await FunctionCall._invoke_tool(function_name, args)
                     duration_ms = (time.perf_counter() - started) * 1000
 
                     if ok:
@@ -153,7 +153,7 @@ class FunctionCall(Agent):
         return ""
 
     @staticmethod
-    def _invoke_tool(function_name: str, raw_args: Any) -> tuple[str, bool]:
+    async def _invoke_tool(function_name: str, raw_args: Any) -> tuple[str, bool]:
         """调用一个工具，返回 (回喂给模型的 JSON 文本, 是否成功)。
 
         错误分类（决定模型下一次该改什么）：
@@ -172,7 +172,7 @@ class FunctionCall(Agent):
             ), False
 
         try:
-            return tool_manager.execute(function_name, payload), True
+            return await tool_manager.execute(function_name, payload), True
         except ToolError as e:
             return json.dumps(
                 {"error": {"type": e.kind, "message": str(e)}},

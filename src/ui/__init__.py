@@ -2,7 +2,7 @@
 **UI 展示层**：把 Agent 的事件流变成好看的终端界面。
 
 分层规则（不要违反）：
-    - 本包**绝不** import src.agent / src.llm / src.function_call；
+    - 本包**绝不** import src.agent / src.llm / src.tools；
     - 本包只依赖 src.core.events（契约层）加上具体的 UI 库；
     - 业务层（src/agent）只依赖 src.core.events，不依赖本包的任何具体实现。
 

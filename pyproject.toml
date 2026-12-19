@@ -8,3 +8,5 @@ python_files = ["test_*.py"]
 addopts = "-s -v"
 # 让 pytest 能找到 src 源码包（非常关键，解决导入报错）
 pythonpath = ["src"]
+# @pytest.mark.asyncio
+asyncio_mode = "auto"

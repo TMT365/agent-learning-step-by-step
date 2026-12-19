@@ -13,6 +13,7 @@ from src.cli.app import ChatApp
 from src.llm import LLM
 from src.ui.renderer import Renderer
 from src.ui.rich_renderer import RichRenderer
+import asyncio
 
 
 def build_renderer() -> Renderer:
@@ -26,7 +27,7 @@ def build_agent(renderer: Renderer) -> FunctionCall:
     return FunctionCall(llm, max_steps=15, event_sink=renderer.emit)
 
 
-def main() -> int:
+async def main() -> int:
     """程序入口。
 
     Ctrl-C / Ctrl-D 都是**正常退出方式**，不该看到 traceback，
@@ -35,13 +36,15 @@ def main() -> int:
     renderer = build_renderer()
     agent = build_agent(renderer)
     try:
-        ChatApp(agent, renderer).run()
+        await ChatApp(agent, renderer).run()
     except KeyboardInterrupt:
         return 130
     except EOFError:
         return 0
     return 0
 
+def run_app() -> int:
+    return asyncio.run(main())
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_app())

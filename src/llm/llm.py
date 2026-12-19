@@ -10,7 +10,7 @@ from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from typing import Callable, Generator, Iterable, Iterator,Any
 from openai import Stream
 from src.core.events import EventType
-from src.function_call.tool import tool_manager
+from src.tools.tool import tool_manager
 
 MODEL_ID = os.environ.get("MODEL_ID")
 API_KEY = os.environ.get("API_KEY")

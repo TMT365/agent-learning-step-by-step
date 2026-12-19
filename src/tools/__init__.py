@@ -1,5 +1,5 @@
 """
-function_call 层：手写的 OpenAI Function Calling 工具体系。
+tools 层：手写的 OpenAI Function Calling 工具体系。
 
 对外入口：
   - tool_manager : 工具注册表（单例），负责注册 / 生成 schema / 执行

@@ -67,7 +67,7 @@ cases:
         error: {type: RuntimeError, message: "Geocoding API 调用失败"}
 ```
 
-`error_types` 可选值（对应 `src/function_call/errors.py`）：
+`error_types` 可选值（对应 `../src/tools`）：
 `tool_not_found` / `invalid_arguments` / `tool_execution_failed` / `invalid_json` / `unexpected_error`。
 
 ## 当前覆盖了什么（v1）

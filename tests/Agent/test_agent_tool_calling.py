@@ -1,10 +1,10 @@
 """
-Agent 层的工具调用链路测试（上一轮 function_call 改造的回归网）。
+Agent 层的工具调用链路测试（上一轮 tools 改造的回归网）。
 
 覆盖三块：
-  1. description 清洗：docstring 里的 '----' 分隔行不能进 description
-  2. 载荷解码：ReAct 文本模式下裸字符串参数怎么落到第一个必填参数
-  3. 错误分类：工具名错 / 参数错 / 工具挂了 / JSON 不合法，回喂给模型的 JSON 必须能区分
+    1. description 清洗：docstring 里的 '----' 分隔行不能进 description
+    2. 载荷解码：ReAct 文本模式下裸字符串参数怎么落到第一个必填参数
+    3. 错误分类：工具名错 / 参数错 / 工具挂了 / JSON 不合法，回喂给模型的 JSON 必须能区分
 """
 import json
 
@@ -12,14 +12,14 @@ import pytest
 
 from src.agent.fun_call import FunctionCall
 from src.agent.react import ReActAgent
-from src.function_call.argument import Args, Field, ParamType
-from src.function_call.errors import (
+from src.tools.argument import Args, Field, ParamType
+from src.tools.errors import (
     InvalidArgumentsError,
     ToolError,
     ToolExecutionError,
     ToolNotFoundError,
 )
-from src.function_call.tool import tool_manager
+from src.tools.tool import tool_manager
 
 
 @pytest.fixture
@@ -157,47 +157,47 @@ def _error_type(answer: str) -> str:
     return json.loads(answer)["error"]["type"]
 
 
-def test_invoke_tool_reports_tool_not_found(agent):
-    answer, ok = agent._invoke_tool("根本不存在的工具", "{}")
+async def test_invoke_tool_reports_tool_not_found(agent):
+    answer, ok = await agent._invoke_tool("根本不存在的工具", "{}")
 
     assert ok is False
     assert _error_type(answer) == "tool_not_found"
     assert "可用工具" in answer
 
 
-def test_invoke_tool_reports_invalid_arguments(agent, stub_tool):
+async def test_invoke_tool_reports_invalid_arguments(agent, stub_tool):
     @stub_tool
     def stub_args(param):
         """说明"""
         return {}
 
-    answer, ok = agent._invoke_tool("stub_args", '{"wrong": 1}')
+    answer, ok = await agent._invoke_tool("stub_args", '{"wrong": 1}')
 
     assert ok is False
     assert _error_type(answer) == "invalid_arguments"
 
 
-def test_invoke_tool_reports_tool_execution_failed(agent, stub_tool):
+async def test_invoke_tool_reports_tool_execution_failed(agent, stub_tool):
     @stub_tool
     def stub_boom(param):
         """说明"""
         raise RuntimeError("接口挂了")
 
-    answer, ok = agent._invoke_tool("stub_boom", '{"q": "x"}')
+    answer, ok = await agent._invoke_tool("stub_boom", '{"q": "x"}')
 
     assert ok is False
     assert _error_type(answer) == "tool_execution_failed"
     assert "接口挂了" in answer
 
 
-def test_invoke_tool_reports_invalid_json(agent):
-    answer, ok = agent._invoke_tool("search", "{不是 json")
+async def test_invoke_tool_reports_invalid_json(agent):
+    answer, ok = await agent._invoke_tool("search", "{不是 json")
 
     assert ok is False
     assert _error_type(answer) == "invalid_json"
 
 
-def test_invoke_tool_returns_plain_json_on_success(agent, stub_tool):
+async def test_invoke_tool_returns_plain_json_on_success(agent, stub_tool):
     """成功时返回的是工具结果 JSON，**不是** error 结构，也不能双重编码。"""
 
     @stub_tool
@@ -205,7 +205,9 @@ def test_invoke_tool_returns_plain_json_on_success(agent, stub_tool):
         """说明"""
         return {"value": param["q"]}
 
-    answer, ok = agent._invoke_tool("stub_ok", '{"q": "北京"}')
+    answer, ok = await agent._invoke_tool("stub_ok", '{"q": "北京"}')
+
+    print(answer)
 
     assert ok is True
     assert json.loads(answer) == {"value": "北京"}
@@ -222,17 +224,17 @@ def test_invalid_arguments_error_is_also_value_error():
     assert issubclass(InvalidArgumentsError, ToolError)
 
 
-def test_execute_rejects_non_dict_arguments(stub_tool):
+async def test_execute_rejects_non_dict_arguments(stub_tool):
     @stub_tool
     def stub_non_dict(param):
         """说明"""
         return {}
 
     with pytest.raises(InvalidArgumentsError, match="必须是 JSON 对象"):
-        tool_manager.execute("stub_non_dict", ["不是字典"])
+        await tool_manager.execute("stub_non_dict", ["不是字典"])
 
 
-def test_unregistered_tool_raises_tool_not_found(stub_tool):
+async def test_unregistered_tool_raises_tool_not_found(stub_tool):
     @stub_tool
     def stub_temp(param):
         """说明"""
@@ -241,7 +243,7 @@ def test_unregistered_tool_raises_tool_not_found(stub_tool):
     assert tool_manager.unregister("stub_temp") is True
 
     with pytest.raises(ToolNotFoundError):
-        tool_manager.execute("stub_temp", {"q": "x"})
+        await tool_manager.execute("stub_temp", {"q": "x"})
 
 
 def test_to_json_passes_string_through_without_double_encoding():

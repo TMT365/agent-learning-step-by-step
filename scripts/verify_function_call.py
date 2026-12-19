@@ -1,5 +1,5 @@
 """
-function_call 层改造后的自检脚本（不发网络请求也能跑完大部分断言）。
+tools 层改造后的自检脚本（不发网络请求也能跑完大部分断言）。
 
 运行：
     cd /home/mt/code/Python/Agent
@@ -11,9 +11,9 @@ import os
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.function_call.tool import tool_manager
-from src.function_call.argument import Args, Field, ParamType
-from src.function_call.errors import (
+from src.tools.tool import tool_manager
+from src.tools.argument import Args, Field, ParamType
+from src.tools.errors import (
     ToolError,
     ToolNotFoundError,
     InvalidArgumentsError,

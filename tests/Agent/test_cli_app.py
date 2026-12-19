@@ -27,7 +27,7 @@ class FakeAgent:
         self.answers = answers or []
         self.raise_on_run = raise_on_run
 
-    def run(self, question: str) -> str:
+    async def run(self, question: str) -> str:
         self.questions.append(question)
         if self.raise_on_run is not None:
             raise self.raise_on_run
@@ -50,7 +50,7 @@ def fake_prompt(monkeypatch):
     def _install(inputs: list[str]):
         queue = list(inputs)
 
-        def fake_prompt(text: str = "") -> str:
+        async def fake_prompt(text: str = "") -> str:
             if not queue:
                 raise EOFError
             return queue.pop(0)
@@ -61,77 +61,77 @@ def fake_prompt(monkeypatch):
 
 
 class TestChatAppLoop:
-    def test_正常提问会被传给agent(self, console, fake_prompt):
+    async def test_正常提问会被传给agent(self, console, fake_prompt):
         fake_prompt(["你好", "q"])
         agent = FakeAgent()
-        ChatApp(agent, RecordingRenderer(), console).run()
+        await ChatApp(agent, RecordingRenderer(), console).run()
 
         assert agent.questions == ["你好"]
 
-    def test_退出指令不触发agent(self, console, fake_prompt):
+    async def test_退出指令不触发agent(self, console, fake_prompt):
         fake_prompt(["q"])
         agent = FakeAgent()
-        ChatApp(agent, RecordingRenderer(), console).run()
+        await ChatApp(agent, RecordingRenderer(), console).run()
 
         assert agent.questions == []
         assert "GoodBye" in console.file.getvalue()
 
-    def test_多种退出写法都生效(self, console, fake_prompt):
+    async def test_多种退出写法都生效(self, console, fake_prompt):
         for command in ("q", "quit", "exit", "EXIT", "Quit"):
             fake_prompt([command])
             agent = FakeAgent()
-            ChatApp(agent, RecordingRenderer(), console).run()
+            await ChatApp(agent, RecordingRenderer(), console).run()
             assert agent.questions == [], f"{command} 应该能退出"
 
-    def test_clear指令清空上下文且不提问(self, console, fake_prompt):
+    async def test_clear指令清空上下文且不提问(self, console, fake_prompt):
         fake_prompt(["clear", "q"])
         agent = FakeAgent()
-        ChatApp(agent, RecordingRenderer(), console).run()
+        await ChatApp(agent, RecordingRenderer(), console).run()
 
         assert agent.cleared == 1
         assert agent.questions == []
 
-    def test_空输入被忽略(self, console, fake_prompt):
+    async def test_空输入被忽略(self, console, fake_prompt):
         fake_prompt(["   ", "q"])
         agent = FakeAgent()
-        ChatApp(agent, RecordingRenderer(), console).run()
+        await ChatApp(agent, RecordingRenderer(), console).run()
 
         assert agent.questions == []
 
-    def test_输入会被strip(self, console, fake_prompt):
+    async def test_输入会被strip(self, console, fake_prompt):
         fake_prompt(["  前后有空格  ", "q"])
         agent = FakeAgent()
-        ChatApp(agent, RecordingRenderer(), console).run()
+        await ChatApp(agent, RecordingRenderer(), console).run()
 
         assert agent.questions == ["前后有空格"]
 
-    def test_异常不会终止会话(self, console, fake_prompt):
+    async def test_异常不会终止会话(self, console, fake_prompt):
         """一轮出错后还能继续提问 —— 交互循环必须扛住单轮失败。"""
         fake_prompt(["坏问题", "好问题", "q"])
         agent = FakeAgent(raise_on_run=RuntimeError("炸了"))
-        ChatApp(agent, RecordingRenderer(), console).run()
+        await ChatApp(agent, RecordingRenderer(), console).run()
 
         assert agent.questions == ["坏问题", "好问题"]
         assert "炸了" in console.file.getvalue()
 
-    def test_eof时干净退出(self, console, fake_prompt):
+    async def test_eof时干净退出(self, console, fake_prompt):
         fake_prompt([])  # 直接 EOF
         agent = FakeAgent()
-        ChatApp(agent, RecordingRenderer(), console).run()
+        await ChatApp(agent, RecordingRenderer(), console).run()
 
         assert agent.questions == []
 
-    def test_renderer的start和stop都被调用(self, console, fake_prompt):
+    async def test_renderer的start和stop都被调用(self, console, fake_prompt):
         fake_prompt(["q"])
         renderer = RecordingRenderer()
-        ChatApp(FakeAgent(), renderer, console).run()
+        await ChatApp(FakeAgent(), renderer, console).run()
 
         assert renderer.started is True
         assert renderer.stopped is True
 
 
 class TestDependencyInjection:
-    def test_agent事件通过sink到达renderer(self, console, fake_prompt):
+    async def test_agent事件通过sink到达renderer(self, console, fake_prompt):
         """这是整个架构的关键接缝：agent 发事件 → renderer 收到。"""
 
         class EventingAgent(FakeAgent):
@@ -139,13 +139,13 @@ class TestDependencyInjection:
                 super().__init__()
                 self._sink = sink
 
-            def run(self, question: str) -> str:
+            async def run(self, question: str) -> str:
                 self._sink(AgentEvent(type=EventType.ANSWER, text="来自 agent 的答案"))
                 return "ok"
 
         renderer = RecordingRenderer()
         fake_prompt(["提问", "q"])
-        ChatApp(EventingAgent(renderer.emit), renderer, console).run()
+        await ChatApp(EventingAgent(renderer.emit), renderer, console).run()
 
         assert renderer.text_of_type(EventType.ANSWER) == "来自 agent 的答案"
 
@@ -161,7 +161,7 @@ class TestDependencyInjection:
                 text = fh.read()
             for forbidden in ("from src.agent", "import src.agent",
                               "from src.llm", "import src.llm",
-                              "from src.function_call", "import src.function_call"):
+                              "from src.tools", "import src.tools"):
                 assert forbidden not in text, f"{module.__name__} 不应导入 {forbidden}"
 
     def test_agent层不导入ui库(self):
@@ -190,7 +190,7 @@ class TestDependencyInjection:
 class TestAgentEventEmission:
     """验证 agent 真的在发事件（用假的 LLM 驱动 ReActAgent）。"""
 
-    def test_react_发出用户输入与答案事件(self, monkeypatch):
+    async def test_react_发出用户输入与答案事件(self, monkeypatch):
         from src.agent.react import ReActAgent
 
         class FakeLLM:
@@ -200,13 +200,13 @@ class TestAgentEventEmission:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        answer = agent.run("问个问题")
+        answer = await agent.run("问个问题")
 
         assert answer == "最终答案是42"
         assert "user_input" in recorder.types()
         assert "answer" in recorder.types()
 
-    def test_react_思考过程是流式事件(self, monkeypatch):
+    async def test_react_思考过程是流式事件(self, monkeypatch):
         from src.agent.react import ReActAgent
 
         class FakeLLM:
@@ -217,7 +217,7 @@ class TestAgentEventEmission:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("问题")
+        await agent.run("问题")
 
         thoughts = recorder.of_type(EventType.THOUGHT)
         # 两片增量 + 本轮结束时的一次固化（final=True）
@@ -230,7 +230,7 @@ class TestAgentEventEmission:
         # 固化事件携带的是整段思考，而不是最后一片
         assert thoughts[-1].text == " 第一片\n 第二片\n"
 
-    def test_fun_call_发出用户输入与答案事件(self):
+    async def test_fun_call_发出用户输入与答案事件(self):
         from src.agent.fun_call import FunctionCall
 
         class FakeLLM:
@@ -241,13 +241,13 @@ class TestAgentEventEmission:
 
         recorder = RecordingRenderer()
         agent = FunctionCall(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        answer = agent.run("问个问题")
+        answer = await agent.run("问个问题")
 
         assert answer == "这是一段回答"
         assert "user_input" in recorder.types()
         assert "answer" in recorder.types()
 
-    def test_fun_call_答案流被终结(self):
+    async def test_fun_call_答案流被终结(self):
         """回归：答案流必须以 final=True 收尾，否则 UI 上内容会重复。"""
         from src.agent.fun_call import FunctionCall
 
@@ -260,7 +260,7 @@ class TestAgentEventEmission:
 
         recorder = RecordingRenderer()
         agent = FunctionCall(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("问个问题")
+        await agent.run("问个问题")
 
         answers = recorder.of_type(EventType.ANSWER)
         assert answers
@@ -270,7 +270,7 @@ class TestAgentEventEmission:
         assert final[0].stream_id == answers[0].stream_id
         assert final[0].text == "第一片第二片"
 
-    def test_没有sink时agent不报错(self):
+    async def test_没有sink时agent不报错(self):
         """向后兼容：不注入 sink 时行为与改造前一致（不崩即可）。"""
         from src.agent.react import ReActAgent
 
@@ -279,9 +279,9 @@ class TestAgentEventEmission:
                 yield "Action: Finish[好]\n"
 
         agent = ReActAgent(FakeLLM(), max_steps=2)
-        assert agent.run("问题") == "好"
+        assert await agent.run("问题") == "好"
 
-    def test_react_答案流只固化一次(self):
+    async def test_react_答案流只固化一次(self):
         """回归：答案流被固化两次的话，UI 上会出现两个 Agent 面板。
 
         背景：_run_llm_turn 在本轮结束时已经固化过 answer 段落了；
@@ -295,7 +295,7 @@ class TestAgentEventEmission:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        assert agent.run("问题") == "好"
+        assert await agent.run("问题") == "好"
 
         finals = [
             e for e in recorder.of_type(EventType.ANSWER) if e.final
@@ -303,7 +303,7 @@ class TestAgentEventEmission:
         assert len(finals) == 1, f"答案流只能固化一次，实际 {len(finals)} 次"
         assert finals[0].text == "好"
 
-    def test_react_思考流只固化一次(self):
+    async def test_react_思考流只固化一次(self):
         """回归：思考段落本轮结束时固化一次即可，逐片固化会把一句话拆成多行。"""
         from src.agent.react import ReActAgent
 
@@ -315,7 +315,7 @@ class TestAgentEventEmission:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("问题")
+        await agent.run("问题")
 
         finals = [
             e for e in recorder.of_type(EventType.THOUGHT) if e.final
@@ -327,7 +327,7 @@ class TestAgentEventEmission:
 class TestEndToEndRendering:
     """端到端：完整跑一轮 ReAct，看最终输出里有没有重复内容。"""
 
-    def test_完整回合输出没有重复(self, console):
+    async def test_完整回合输出没有重复(self, console):
         """回归：以前这里会出现两个 Agent 面板、两张工具卡。
 
         这类问题单元测试看不出来 —— 单个事件的行为都对，
@@ -350,7 +350,7 @@ class TestEndToEndRendering:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("问题")
+        await agent.run("问题")
 
         answers = recorder.of_type(EventType.ANSWER)
         # 流式分片 + 终结事件，同一个 stream_id，只应固化成一块
@@ -363,7 +363,7 @@ class TestEndToEndRendering:
         if streamed:
             assert streamed[-1].stream_id == final_answers[0].stream_id
 
-    def test_思考与动作在结束时固化(self, console):
+    async def test_思考与动作在结束时固化(self, console):
         """thought / action 是自洽的一段，结束时必须发 final=True。
 
         否则它们会一直挂在「活动块」里，直到会话结束才被刷出来 ——
@@ -389,7 +389,7 @@ class TestEndToEndRendering:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("问题")
+        await agent.run("问题")
 
         thoughts = recorder.of_type(EventType.THOUGHT)
         assert thoughts, "应该有思考事件"
@@ -399,7 +399,7 @@ class TestEndToEndRendering:
         assert actions, "应该有动作事件"
         assert actions[-1].final is True, "动作应该被标记为终结"
 
-    def test_工具调用与结果共用一个stream_id(self):
+    async def test_工具调用与结果共用一个stream_id(self):
         """工具调用卡要靠 stream_id 把「调用」和「结果」绑在一起。"""
         from src.agent.react import ReActAgent
 
@@ -416,7 +416,7 @@ class TestEndToEndRendering:
 
         recorder = RecordingRenderer()
         agent = ReActAgent(FakeLLM(), max_steps=3, event_sink=recorder.emit)
-        agent.run("北京天气")
+        await agent.run("北京天气")
 
         calls = recorder.of_type(EventType.TOOL_CALL)
         results = recorder.of_type(EventType.TOOL_RESULT)

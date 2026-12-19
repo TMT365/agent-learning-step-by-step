@@ -36,7 +36,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.agent import FunctionCall  # noqa: E402
-from src.function_call.tool import tool_manager  # noqa: E402
+from src.tools.tool import tool_manager  # noqa: E402
 
 DEFAULT_FILE = ROOT / "evals" / "golden_set.yaml"
 
@@ -204,7 +204,7 @@ def check_case(case: dict[str, Any], agent: FunctionCall, llm: ScriptedLLM, answ
 # --------------------------------------------------------------------------
 # 单条 case 执行
 # --------------------------------------------------------------------------
-def run_case(case: dict[str, Any]) -> dict[str, Any]:
+async def run_case(case: dict[str, Any]) -> dict[str, Any]:
     script = case.get("script", []) or []
     llm = ScriptedLLM(script)
     agent = FunctionCall(llm, max_steps=max(5, len(script) + 1))
@@ -225,7 +225,7 @@ def run_case(case: dict[str, Any]) -> dict[str, Any]:
         # 切到临时目录：长期记忆会写 cwd/memory/memory.json，别污染仓库
         os.chdir(tmp_dir)
         with contextlib.redirect_stdout(log):
-            answer = agent.run(case.get("input", ""))
+            answer = await agent.run(case.get("input", ""))
     except Exception as exc:  # agent 崩了也算失败
         answer = ""
         failures = [f"agent 执行抛异常：{type(exc).__name__}: {exc}"]
@@ -247,7 +247,7 @@ def run_case(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def main() -> int:
+async def main() -> int:
     parser = argparse.ArgumentParser(description="运行 AI Agent golden set（离线）")
     parser.add_argument("--file", default=str(DEFAULT_FILE), help="golden set 文件路径")
     parser.add_argument("-v", "--verbose", action="store_true", help="失败时打印 agent 完整日志")
@@ -268,7 +268,7 @@ def main() -> int:
 
     results = []
     for case in cases:
-        result = run_case(case)
+        result = await run_case(case)
         results.append(result)
         mark = "PASS" if result["ok"] else "FAIL"
         print(f"  [{mark}] {result['id']}  {result['desc']}")
