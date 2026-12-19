@@ -34,3 +34,6 @@ src/__pycache__/
 
 # RAG 长期存储文件
 /db/
+
+# DSH 画布运行期状态（本地工具产物，不入库）
+/.dsh-canvas/
