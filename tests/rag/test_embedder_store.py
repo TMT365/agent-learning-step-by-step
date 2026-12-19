@@ -342,7 +342,7 @@ def test_failed_upsert_is_atomic_for_both_backends(store):
             store.upsert(chunks, vectors)
         assert store.count() == 1
         if isinstance(store, FaissVectorStore):
-            assert store.chunk_id_to_int == {"d1::0": 0}
+            assert store.chunk_key_to_int == {("d1", "d1::0"): 0}
             assert set(store.id_to_chunk) == {0}
             assert store.doc_id_to_ints == {"d1": {0}}
             assert store._next_id == 1
@@ -358,7 +358,7 @@ def test_failed_upsert_is_atomic_for_both_backends(store):
     if isinstance(store, FaissVectorStore):
         fresh = make_chunk("fresh::0", "fresh", "新入库")
         store.upsert([fresh], np.stack([basis(1)]))
-        assert store.chunk_id_to_int["fresh::0"] == 1
+        assert store.chunk_key_to_int[("fresh", "fresh::0")] == 1
         assert store._next_id == 2
         assert store.count() == 2
 
@@ -368,17 +368,17 @@ def test_faiss_id_assignment_only_advances_for_new_chunks():
     s = FaissVectorStore(dim=DIM)
     c0 = make_chunk("d1::0", "d1", "v1")
     s.upsert([c0], np.stack([basis(0)]))
-    assert s.chunk_id_to_int == {"d1::0": 0}
+    assert s.chunk_key_to_int == {("d1", "d1::0"): 0}
     assert s._next_id == 1
 
     c0_updated = make_chunk("d1::0", "d1", "v2")
     s.upsert([c0_updated], np.stack([basis(1)]))  # 更新不应消耗新 id
-    assert s.chunk_id_to_int == {"d1::0": 0}
+    assert s.chunk_key_to_int == {("d1", "d1::0"): 0}
     assert s._next_id == 1
 
     c1 = make_chunk("d2::0", "d2", "v3")
     s.upsert([c1], np.stack([basis(2)]))
-    assert s.chunk_id_to_int == {"d1::0": 0, "d2::0": 1}
+    assert s.chunk_key_to_int == {("d1", "d1::0"): 0, ("d2", "d2::0"): 1}
     assert s._next_id == 2
     assert s.count() == 2
 
@@ -393,24 +393,49 @@ def test_faiss_scores_are_nonzero_and_ties_sort_by_chunk_id():
     assert all(item.score == pytest.approx(1.0, abs=1e-5) for item in res)
 
 
-def test_faiss_update_doc_id_cleans_old_doc_mapping():
+def test_faiss_same_chunk_id_across_docs_does_not_overwrite():
     s = FaissVectorStore(dim=DIM)
     old = Chunk(chunk_id="c1", doc_id="old-doc", text="old", metadata={"section": "A"})
     new = Chunk(chunk_id="c1", doc_id="new-doc", text="new", metadata={"section": "B"})
     s.upsert([old], np.stack([basis(0)]))
     s.upsert([new], np.stack([basis(1)]))
 
-    assert s.doc_id_to_ints == {"new-doc": {0}}
-    assert s.count() == 1
+    assert s.count() == 2
+    assert s.chunk_key_to_int == {("old-doc", "c1"): 0, ("new-doc", "c1"): 1}
+    assert s.doc_id_to_ints == {"old-doc": {0}, "new-doc": {1}}
     s.delete("old-doc")
     assert s.count() == 1
     assert s.query(basis(1), 1)[0].chunk == new
 
     s.delete("new-doc")
     assert s.count() == 0
-    assert s.chunk_id_to_int == {}
+    assert s.chunk_key_to_int == {}
     assert s.id_to_chunk == {}
     assert s.doc_id_to_ints == {}
+
+
+# --------------------------------------------------------------------- 复合主键回归
+def test_same_chunk_id_across_docs_does_not_overwrite(store):
+    """不同文档复用同一个 chunk_id 时，按 (doc_id, chunk_id) 区分而不是互相覆盖。"""
+    a = make_chunk("0", "doc-a", "apple", {"index": 0, "section": "A"})
+    b = make_chunk("0", "doc-b", "banana", {"index": 0, "section": "B"})
+    store.upsert([a], np.stack([basis(0)]))
+    store.upsert([b], np.stack([basis(1)]))
+
+    assert store.count() == 2
+    result = store.query(basis(0), 10)
+    assert {item.chunk.doc_id for item in result} == {"doc-a", "doc-b"}
+    assert {item.chunk.chunk_id for item in result} == {"0"}
+
+    store.delete("doc-a")
+    assert store.count() == 1
+    assert store.query(basis(0), 10)[0].chunk == b
+
+    # 同一复合键内的更新仍然覆盖旧文本，不产生新条目
+    b2 = make_chunk("0", "doc-b", "cherry", {"index": 0, "section": "B"})
+    store.upsert([b2], np.stack([basis(1)]))
+    assert store.count() == 1
+    assert store.query(basis(1), 1)[0].chunk.text == "cherry"
 
 
 # --------------------------------------------------------------------- Chroma 专属

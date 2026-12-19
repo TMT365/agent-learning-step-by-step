@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypeAlias
+from typing import Literal, TypeAlias
 
 MetadataValue: TypeAlias = str | int | float | bool | None
 Metadata: TypeAlias = dict[str, MetadataValue]
@@ -46,6 +46,17 @@ class Block:
 class ScoredChunk:
     chunk: Chunk
     score: float
+    dense_rank: int | None = None  # 向量召回名次（1 起）
+    sparse_rank: int | None = None  # BM25 召回名次
+    rerank_score: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievalResult:
+    query: str
+    hits: list[ScoredChunk]
+    stats: dict[str, float] = field(default_factory=dict)
+    #   {"dense_candidates": 50, "sparse_candidates": 50, "rerank_ms": 120.0, "total_ms": 180.0}
 
 __all__ = ["Document","LoadResult","Chunk","Block","Heading","ScoredChunk"]
 __version__ = "0.0.1"

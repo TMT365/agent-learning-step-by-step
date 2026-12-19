@@ -2,12 +2,13 @@
 
 公共契约（FaissVectorStore / ChromaDBVectorStore 一致）：
 - ``upsert(chunks, vectors)``：``vectors`` 为 shape ``(len(chunks), dim)`` 的数值矩阵，
-  入库时按行做 L2 归一化，以余弦相似度（内积）排序。再次传入已有 ``chunk_id`` 为更新，
-  不会增加条目。批内出现重复 ``chunk_id``、维度不符、非有限值、零向量等情况抛
-  ``ValueError``，且不改变已有数据。
+    入库时按行做 L2 归一化，以余弦相似度（内积）排序。再次传入已有 ``chunk_id`` 为更新，
+    不会增加条目。唯一键是 ``(doc_id, chunk_id)``：不同文档可以复用同一个局部
+    ``chunk_id``，互不覆盖。批内出现重复的 ``(doc_id, chunk_id)``、维度不符、非有限值、
+    零向量等情况抛 ``ValueError``，且不改变已有数据。
 - ``query(vector, top_k, filters)``：``vector`` 为 shape ``(dim,)``，``top_k`` 必须为正整数；
-  返回按 ``(-score, chunk_id)`` 稳定排序的最多 ``top_k`` 条。``filters`` 是 metadata 的
-  精确等值匹配，多个键为 AND；未出现的键不匹配。空库或过滤后无匹配返回 ``[]``。
+    返回按 ``(-score, doc_id, chunk_id)`` 稳定排序的最多 ``top_k`` 条。``filters`` 是 metadata 的
+    精确等值匹配，多个键为 AND；未出现的键不匹配。空库或过滤后无匹配返回 ``[]``。
 - ``delete(doc_id)``：删除该文档的全部 chunk；文档不存在时为空操作。``count()`` 返回条目数。
 """
 from __future__ import annotations
@@ -106,10 +107,10 @@ def _prepare_upsert_vectors(
     return _normalize_matrix(vectors, len(chunks), dim)
 
 
-def _check_unique_chunk_ids(chunks: list[Chunk]) -> None:
-    ids = [chunk.chunk_id for chunk in chunks]
-    if len(set(ids)) != len(ids):
-        raise ValueError("同一批次不能包含重复的 chunk_id")
+def _check_unique_chunk_keys(chunks: list[Chunk]) -> None:
+    keys = [(chunk.doc_id, chunk.chunk_id) for chunk in chunks]
+    if len(set(keys)) != len(keys):
+        raise ValueError("同一批次不能包含重复的 (doc_id, chunk_id)")
 
 
 def _matches_filters(metadata: dict[str, Any], filters: dict[str, Any]) -> bool:
@@ -119,7 +120,7 @@ def _matches_filters(metadata: dict[str, Any], filters: dict[str, Any]) -> bool:
 
 # --------------------------------------------------------------------- Faiss 内存实现
 class FaissVectorStore:
-    """Faiss 内存向量库：IndexIDMap(IndexFlatIP)，对外提供稳定字符串 chunk_id 映射。"""
+    """Faiss 内存向量库：IndexIDMap(IndexFlatIP)，以 (doc_id, chunk_id) 作为唯一键。"""
 
     dim = 512
 
@@ -135,25 +136,25 @@ class FaissVectorStore:
         base_idx = faiss.IndexFlatIP(self.dim)
         self.index = faiss.IndexIDMap(base_idx)  # 带自定义 int64 id 的包装索引
 
-        self.chunk_id_to_int: dict[str, int] = {}
+        self.chunk_key_to_int: dict[tuple[str, str], int] = {}
         self.id_to_chunk: dict[int, Chunk] = {}
         self.doc_id_to_ints: dict[str, set[int]] = {}
         # 0 是合法自定义 id；faiss 返回槽位不足时填充 -1，查询时跳过
         self._next_id = 0
 
     def upsert(self, chunks: list[Chunk], vectors: np.ndarray) -> None:
-        """向量入库；同 chunk_id 更新，验证失败时不修改任何状态。"""
+        """向量入库；同 (doc_id, chunk_id) 更新，验证失败时不修改任何状态。"""
         chunks = list(chunks)
         matrix = _prepare_upsert_vectors(chunks, vectors, self.dim)
         if matrix is None:
             return
-        _check_unique_chunk_ids(chunks)
+        _check_unique_chunk_keys(chunks)
 
         # 先在局部变量里分配，全部验证通过并成功 add 后才提交状态
         next_id = self._next_id
         plans: list[tuple[Chunk, int]] = []
         for chunk in chunks:
-            int_id = self.chunk_id_to_int.get(chunk.chunk_id)
+            int_id = self.chunk_key_to_int.get((chunk.doc_id, chunk.chunk_id))
             if int_id is None:
                 int_id = next_id
                 next_id += 1
@@ -175,15 +176,7 @@ class FaissVectorStore:
         # 索引写入成功，提交字典和 id 计数器
         self._next_id = next_id
         for chunk, int_id in plans:
-            old_chunk = self.id_to_chunk.get(int_id)
-            if old_chunk is not None and old_chunk.doc_id != chunk.doc_id:
-                old_doc_ids = self.doc_id_to_ints.get(old_chunk.doc_id)
-                if old_doc_ids is not None:
-                    old_doc_ids.discard(int_id)
-                    if not old_doc_ids:
-                        del self.doc_id_to_ints[old_chunk.doc_id]
-
-            self.chunk_id_to_int[chunk.chunk_id] = int_id
+            self.chunk_key_to_int[(chunk.doc_id, chunk.chunk_id)] = int_id
             self.id_to_chunk[int_id] = chunk
             self.doc_id_to_ints.setdefault(chunk.doc_id, set()).add(int_id)
 
@@ -214,7 +207,9 @@ class FaissVectorStore:
                 continue
             results.append(ScoredChunk(chunk, float(score)))
 
-        results.sort(key=lambda item: (-item.score, item.chunk.chunk_id))
+        results.sort(
+            key=lambda item: (-item.score, item.chunk.doc_id, item.chunk.chunk_id)
+        )
         return results[:top_k]
 
     def delete(self, doc_id: str) -> None:
@@ -229,7 +224,7 @@ class FaissVectorStore:
         for int_id in int_ids:
             chunk = self.id_to_chunk.pop(int_id, None)
             if chunk is not None:
-                self.chunk_id_to_int.pop(chunk.chunk_id, None)
+                self.chunk_key_to_int.pop((chunk.doc_id, chunk.chunk_id), None)
 
     def count(self) -> int:
         return int(self.index.ntotal)
@@ -257,8 +252,7 @@ class ChromaDBVectorStore:
         self.dim = _validate_dim(dim)
         self.collection_name = collection_name
         self.persist_path = str(persist_path)
-        self._chromadb = chromadb
-        self._settings = Settings
+
         try:
             self.client = chromadb.PersistentClient(
                 path=self.persist_path,
@@ -312,17 +306,25 @@ class ChromaDBVectorStore:
         }
 
     def upsert(self, chunks: list[Chunk], vectors: np.ndarray) -> None:
-        """向量入库；同 chunk_id 更新，验证失败时不修改任何状态。"""
+        """向量入库；同 (doc_id, chunk_id) 更新，验证失败时不修改任何状态。"""
         chunks = list(chunks)
         matrix = _prepare_upsert_vectors(chunks, vectors, self.dim)
         if matrix is None:
             return
-        _check_unique_chunk_ids(chunks)
+        _check_unique_chunk_keys(chunks)
         metadatas = [self._to_chroma_metadata(chunk) for chunk in chunks]
 
         try:
             self.collection.upsert(
-                ids=[chunk.chunk_id for chunk in chunks],
+                # Chroma 只接受字符串 id；JSON 数组编码不会因分隔符出现在 id 中而碰撞
+                ids=[
+                    json.dumps(
+                        [chunk.doc_id, chunk.chunk_id],
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+                    for chunk in chunks
+                ],
                 embeddings=matrix.tolist(),  # Chroma 接收 list[list[float]]
                 documents=[chunk.text for chunk in chunks],
                 metadatas=metadatas,
@@ -409,7 +411,9 @@ class ChromaDBVectorStore:
             )
             results.append(ScoredChunk(chunk, float(1.0 - float(distance))))
 
-        results.sort(key=lambda item: (-item.score, item.chunk.chunk_id))
+        results.sort(
+            key=lambda item: (-item.score, item.chunk.doc_id, item.chunk.chunk_id)
+        )
         return results[:top_k]
 
     def delete(self, doc_id: str) -> None:

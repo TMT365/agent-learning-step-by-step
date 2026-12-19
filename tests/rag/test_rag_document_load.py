@@ -20,7 +20,7 @@ def test_single_file_path_check():
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert load_result
-    assert docu[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1"
+    assert docu[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1_md_f580c972baa8"
     assert docu[0].text == ""
     assert docu[0].metadata["type"] == ".md"
     assert docu[0].metadata["source"] == "/home/tmt/code/Python/Agent/tests/rag/files/test-1.md"
@@ -43,9 +43,9 @@ def test_multiple_file_paths():
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert len(docus) == 3
-    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1"
-    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-2"
-    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-4"
+    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1_md_f580c972baa8"
+    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-2_md_a874402dd9fc"
+    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-4_txt_0cbaaf13ed20"
 
     assert len(invalid_paths) == 1
     assert invalid_paths[0] == "/home/tmt/code/Python/Agent/tests/rag/files/test-5.txt"
@@ -68,9 +68,9 @@ def test_file_loading_with_content():
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert len(docus) == 3
-    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1"
-    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-2"
-    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-4"
+    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1_md_f580c972baa8"
+    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-2_md_a874402dd9fc"
+    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-4_txt_0cbaaf13ed20"
 
     assert len(invalid_paths) == 1
     assert invalid_paths[0] == "/home/tmt/code/Python/Agent/tests/rag/files/test-5.txt"
@@ -92,9 +92,9 @@ def test_file_loaded_result_is_corrent():
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert len(docus) == 3
-    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-7"
-    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-6"
-    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-5"
+    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-7_md_de0bc3b6de2b"
+    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-6_txt_58ab73b2227c"
+    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-5_docx_98f39282acba"
 
     assert len(invalid_paths) == 0
     assert len(skipped) == 0
@@ -238,3 +238,26 @@ def test_directory_is_scanned_recursively(tmp_path):
     sources = sorted(d.metadata["source"] for d in load_result.documents)
     assert sources == [str(sub / "a.md"), str(sub / "inner" / "b.md")]
     assert load_result.invalid_paths == []
+
+
+def test_same_stem_files_get_distinct_doc_ids_and_chunk_ids(tmp_path):
+    """同目录同名不同后缀（guide.md / guide.txt）不能共用 doc_id 与 chunk_id。"""
+    from src.rag.chunker import Chunker
+
+    md = tmp_path / "guide.md"
+    txt = tmp_path / "guide.txt"
+    md.write_text("指南正文", encoding="utf-8")
+    txt.write_text("指南纯文本", encoding="utf-8")
+
+    docs = doc_loader.load(paths=[str(md), str(txt)]).documents
+
+    assert len(docs) == 2
+    assert len({doc.doc_id for doc in docs}) == 2
+    chunker = Chunker(token_counter=len, chunk_size=100, chunk_overlap=0)
+    chunk_ids = [
+        chunk.chunk_id
+        for doc in docs
+        for chunk in chunker.split(doc.doc_id, doc.text)
+    ]
+    assert len(chunk_ids) == 2
+    assert len(set(chunk_ids)) == 2

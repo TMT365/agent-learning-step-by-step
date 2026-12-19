@@ -1,6 +1,7 @@
 """
 文档加载器，这里面实现对不同文档的加载，对不同的文档进行不同的 Chunk 切分
 """
+import hashlib
 import os.path
 from typing import Callable, Iterator, Union
 from .types import Document, LoadResult
@@ -24,9 +25,13 @@ class DocumentLoader:
 
     @staticmethod
     def _make_doc_id(path: str) -> str:
-        """ path 是绝对路径 """
-        stem = re.sub(r"[^\w\-]+", "_", os.path.splitext(path)[0]).strip("_")   # 不转小写
-        return stem or "doc"
+        """由绝对路径生成稳定且唯一的 doc_id。"""
+        absolute_path = os.path.abspath(path)
+        # 只做可读 slug 会因去掉扩展名/非单词字符发生碰撞（如 guide.md 与 guide.txt），
+        # 追加完整路径（含后缀）的哈希，保证不同文件不会共用 doc_id。
+        slug = re.sub(r"[^\w\-]+", "_", absolute_path).strip("_") or "doc"
+        digest = hashlib.sha256(absolute_path.encode("utf-8")).hexdigest()[:12]
+        return f"{slug}_{digest}"
 
     @staticmethod
     def _count_words(text: str) -> int:

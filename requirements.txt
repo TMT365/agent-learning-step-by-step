@@ -22,3 +22,7 @@ lxml
 # 解析网页的先不安装
 #beautifulsoup4
 requests
+
+# 中文分词
+jieba
+rank-bm25

@@ -3,7 +3,7 @@ Embedder 文档向量嵌入层。
 
 约定：
 - ``embed_documents(texts)`` 返回 shape ``(len(texts), dim)`` 的 L2 归一化 float32 数组；
-  空列表返回 shape ``(0, dim)`` 的数组。
+    空列表返回 shape ``(0, dim)`` 的数组。
 - ``embed_query(text)`` 返回 shape ``(dim,)`` 的 L2 归一化 float32 数组。
 """
 from __future__ import annotations
