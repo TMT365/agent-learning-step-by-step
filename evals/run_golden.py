@@ -19,6 +19,7 @@ Golden Set 运行器 —— 离线、确定性、不花钱。
 from __future__ import annotations
 
 import argparse
+import asyncio
 import contextlib
 import io
 import json
@@ -286,4 +287,4 @@ async def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(main()))
