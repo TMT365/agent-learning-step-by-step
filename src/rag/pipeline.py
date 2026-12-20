@@ -47,7 +47,10 @@ from .store import ChromaDBVectorStore, FaissVectorStore
 from .tokenizer import default_tokenizer
 from .types import Chunk, ScoredChunk
 
-SCHEMA_VERSION = 1
+#: v2: relpath 改为词法计算（不再解析软链），manifest 新增 anomalies 段。
+#: relpath 的语义变了就必须换版本号 —— 否则旧索引与新索引的 relpath 含义不同，
+#: 同一个 (relpath, index) 会解析到不同的 chunk。
+SCHEMA_VERSION = 2
 
 DEFAULT_INDEX_ROOT = "db/rag"
 DEFAULT_PROFILE = "product"
@@ -136,11 +139,23 @@ def _file_sha256(path: str) -> str:
 
 
 def _relative_path(source: str, root: Path) -> str:
-    """相对语料根的 POSIX 路径；语料外的路径退化成文件名。"""
+    """相对语料根的 POSIX 路径；语料外的路径退化成文件名。
+
+    刻意**不做** realpath/resolve：resolve 会把软链解析成它的目标，
+    于是语料里 `links/guide.md -> real/guide.md` 与 `real/guide.md`
+    算出同一个 relpath，manifest 里出现两条同路径记录，
+    按 (relpath, index) 反查 chunk 时只能命中其中一条 —— 金标评测会静默错配。
+    这里只做**词法**相对化：软链与它的目标是两条独立语料条目，
+    它们的关系由 anomalies 段的 alias_groups 显式记录。
+    """
     try:
-        return Path(source).resolve().relative_to(root).as_posix()
+        rel = os.path.relpath(os.path.abspath(source), os.path.abspath(root))
     except (ValueError, OSError):
         return Path(source).name
+    if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        # 词法上就落在语料根之外（正常扫描不会发生，属于兜底）
+        return Path(source).name
+    return Path(rel).as_posix()
 
 
 def _chunk_sort_key(chunk: Chunk) -> tuple[str, int]:
@@ -298,6 +313,14 @@ class IngestReport:
     chunks_removed: int = 0
     skipped: list[tuple[str, str]] = field(default_factory=list)
     invalid_paths: list[str] = field(default_factory=list)
+    #: 语料里的软链文件（软链目标的内容仍会进索引，只是要显式告知）
+    symlinked_files: list[dict[str, Any]] = field(default_factory=list)
+    #: 语料里的软链目录（os.walk 不跟随，里面的文件**没有**进索引）
+    symlinked_dirs: list[dict[str, Any]] = field(default_factory=list)
+    #: 多个 relpath 指向同一个物理文件（软链或硬链接）
+    alias_groups: list[list[str]] = field(default_factory=list)
+    #: 内容逐字节相同的不同物理文件
+    duplicate_groups: list[list[str]] = field(default_factory=list)
     elapsed_ms: float = 0.0
     rebuilt_reason: str | None = None
     pruned_dirs: list[str] = field(default_factory=list)
@@ -321,6 +344,10 @@ class IngestReport:
             "chunks_removed": self.chunks_removed,
             "skipped": [list(item) for item in self.skipped],
             "invalid_paths": list(self.invalid_paths),
+            "symlinked_files": [dict(item) for item in self.symlinked_files],
+            "symlinked_dirs": [dict(item) for item in self.symlinked_dirs],
+            "alias_groups": [list(group) for group in self.alias_groups],
+            "duplicate_groups": [list(group) for group in self.duplicate_groups],
             "elapsed_ms": round(self.elapsed_ms, 3),
             "rebuilt_reason": self.rebuilt_reason,
             "pruned_dirs": list(self.pruned_dirs),
@@ -468,8 +495,19 @@ def _persist_backend(store: Any, config: IndexConfig, index_dir: Path) -> None:
 
 
 # --------------------------------------------------------------------- 语料扫描
-def _scan_corpus(corpus: Path) -> tuple[list[dict[str, Any]], list[tuple[str, str]], list[str]]:
-    """扫描语料目录，返回文档条目、跳过原因与非法路径。"""
+@dataclass
+class _CorpusScan:
+    """一次语料扫描的原始结果（尚未做异常归类）。"""
+
+    entries: list[dict[str, Any]]
+    skipped: list[tuple[str, str]]
+    invalid_paths: list[str]
+    symlinked_files: list[tuple[str, str]]
+    symlinked_dirs: list[tuple[str, str]]
+
+
+def _scan_corpus(corpus: Path) -> _CorpusScan:
+    """扫描语料目录，返回文档条目、跳过原因、非法路径与软链清单。"""
     result = DocumentLoader.load(path=str(corpus))
     entries: list[dict[str, Any]] = []
     for doc in result.documents:
@@ -481,14 +519,122 @@ def _scan_corpus(corpus: Path) -> tuple[list[dict[str, Any]], list[tuple[str, st
                 "relpath": _relative_path(source, corpus) if source else doc.doc_id,
                 "source": source,
                 "sha256": _file_sha256(source) if exists else "",
-                "mtime": float(doc.metadata.get("update_at") or 0.0),
+                "mtime": float(doc.metadata.get("updated_at") or 0.0),
                 "size": os.path.getsize(source) if exists else 0,
                 "word_counts": doc.metadata.get("word_counts", 0),
                 "doc": doc,
             }
         )
     entries.sort(key=lambda item: item["relpath"])
-    return entries, list(result.skipped), list(result.invalid_paths)
+    _assert_unique_relpaths(entries)
+    return _CorpusScan(
+        entries=entries,
+        skipped=list(result.skipped),
+        invalid_paths=list(result.invalid_paths),
+        symlinked_files=list(result.symlinked_files),
+        symlinked_dirs=list(result.symlinked_dirs),
+    )
+
+
+def _assert_unique_relpaths(entries: list[dict[str, Any]]) -> None:
+    """relpath 是金标反查 chunk 的唯一坐标，重复即等于索引自相矛盾。
+
+    正常词法计算不会产生重复（relpath 与语料内的路径一一对应），
+    但这条断言是契约护栏：一旦重复，宁可入库失败，也不能让
+    ``doc_id_for_relpath`` 静默返回第一条、把金标解析到错的 chunk 上。
+    """
+    seen: dict[str, str] = {}
+    for entry in entries:
+        relpath = entry["relpath"]
+        source = entry["source"]
+        if relpath in seen and seen[relpath] != source:
+            raise IngestError(
+                f"语料内 relpath 重复: {relpath!r} 同时来自 {seen[relpath]} 与 {source}；"
+                "请改名或移除其中一个文件后重新入库"
+            )
+        seen[relpath] = source
+
+
+def _alias_key(source: str) -> str:
+    """同一物理文件的稳定标识。
+
+    inode 可用时用 ``(st_dev, st_ino)``：软链与它的目标共享 inode（``os.stat``
+    会跟随软链），硬链接也共享 inode —— 这正是"同一个文件"的判据。
+    inode 不可用（某些文件系统 st_ino 恒为 0）时退到 ``realpath``，
+    代价是识别不了硬链接，但软链别名仍能识别。
+    """
+    try:
+        stat_result = os.stat(source)
+    except OSError:
+        return f"path:{os.path.abspath(source)}"
+    if getattr(stat_result, "st_ino", 0):
+        return f"ino:{stat_result.st_dev}:{stat_result.st_ino}"
+    return f"real:{os.path.realpath(source)}"
+
+
+def _detect_anomalies(scan: _CorpusScan, corpus: Path) -> dict[str, Any]:
+    """归类语料里的三类异常：软链、别名、重复内容。
+
+    三者语义不同，必须分开报：
+
+    - ``symlinked_files`` / ``symlinked_dirs``：路径本身是软链。软链**文件**照常
+      进入索引（软链目标的内容就是该文件的内容），但软链**目录**不会被
+      ``os.walk`` 深入，里面的文件根本没进索引 —— 不显式上报，用户会以为
+      语料被完整收录了。
+    - ``alias_groups``：多个 relpath 指向同一个物理文件（软链或硬链接）。
+      索引把它们当成两条独立文档，内容重复，检索会重复命中同一段文本。
+    - ``duplicate_groups``：不同物理文件内容逐字节相同（sha256 相同）。
+      同样会让检索重复命中，且金标按 relpath 反查时容易张冠李戴。
+
+    排序全部按 relpath，保证同一语料多次入库产出逐字节一致。
+    """
+    facts = [
+        (entry["relpath"], str(entry.get("sha256") or ""), _alias_key(entry["source"]))
+        for entry in scan.entries
+    ]
+
+    by_alias: dict[str, list[str]] = {}
+    for relpath, _digest, key in facts:
+        by_alias.setdefault(key, []).append(relpath)
+    alias_groups: list[list[str]] = []
+    for paths in by_alias.values():
+        paths = sorted(paths)
+        if len(paths) >= 2:
+            alias_groups.append(paths)
+    alias_groups.sort()
+
+    by_digest: dict[str, list[tuple[str, str]]] = {}
+    for relpath, digest, key in facts:
+        if not digest:
+            continue
+        by_digest.setdefault(digest, []).append((relpath, key))
+    duplicate_groups: list[list[str]] = []
+    for members in by_digest.values():
+        if len(members) < 2:
+            continue
+        # 同一 alias_key 说明是同一个文件的多个路径，那是别名不是重复内容
+        if len({key for _relpath, key in members}) < 2:
+            continue
+        duplicate_groups.append([relpath for relpath, _key in members])
+    duplicate_groups.sort()
+
+    symlinked_files = [
+        {"relpath": _relative_path(path, corpus), "target": target}
+        for path, target in scan.symlinked_files
+    ]
+    symlinked_files.sort(key=lambda item: item["relpath"])
+    symlinked_dirs = [
+        {"relpath": _relative_path(path, corpus), "target": target}
+        for path, target in scan.symlinked_dirs
+    ]
+    symlinked_dirs.sort(key=lambda item: item["relpath"])
+
+    return {
+        "symlinked_files": symlinked_files,
+        "symlinked_dirs": symlinked_dirs,
+        "alias_groups": alias_groups,
+        "duplicate_groups": duplicate_groups,
+    }
 
 
 def _manifest_entry(entry: dict[str, Any], chunk_count: int) -> dict[str, Any]:
@@ -608,7 +754,11 @@ def build_index(
     config_hash = config.config_hash
 
     profile_root, indexes_dir, staging_root = _profile_paths(index_root, options.profile)
-    entries, skipped, invalid_paths = _scan_corpus(corpus)
+    scan = _scan_corpus(corpus)
+    entries = scan.entries
+    skipped = scan.skipped
+    invalid_paths = scan.invalid_paths
+    anomalies = _detect_anomalies(scan, corpus)
 
     existing = _find_index(indexes_dir, config_hash)
     rebuild_reason: str | None = None
@@ -651,6 +801,10 @@ def build_index(
             chunks_total=len(existing.chunks) if existing else 0,
             skipped=skipped,
             invalid_paths=invalid_paths,
+            symlinked_files=list(anomalies["symlinked_files"]),
+            symlinked_dirs=list(anomalies["symlinked_dirs"]),
+            alias_groups=[list(group) for group in anomalies["alias_groups"]],
+            duplicate_groups=[list(group) for group in anomalies["duplicate_groups"]],
             elapsed_ms=(time.perf_counter() - started) * 1000,
             rebuilt_reason=rebuild_reason,
         )
@@ -770,6 +924,7 @@ def build_index(
             "corpus_root": str(corpus),
             "documents": manifest_documents,
             "total_chunks": len(all_chunks),
+            "anomalies": anomalies,
         }
 
         created_at = str(existing.meta.get("created_at") or _now_iso()) if existing else _now_iso()
@@ -803,6 +958,10 @@ def build_index(
             chunks_removed=chunks_removed,
             skipped=skipped,
             invalid_paths=invalid_paths,
+            symlinked_files=list(anomalies["symlinked_files"]),
+            symlinked_dirs=list(anomalies["symlinked_dirs"]),
+            alias_groups=[list(group) for group in anomalies["alias_groups"]],
+            duplicate_groups=[list(group) for group in anomalies["duplicate_groups"]],
             elapsed_ms=(time.perf_counter() - started) * 1000,
             rebuilt_reason=rebuild_reason,
         )
@@ -942,15 +1101,38 @@ class IndexBundle:
     def documents(self) -> dict[str, Any]:
         return dict(self.manifest.get("documents", {}) or {})
 
+    @property
+    def anomalies(self) -> dict[str, Any]:
+        """语料异常（软链 / 别名 / 重复内容），由入库时扫描得出并落进 manifest。"""
+        return dict(self.manifest.get("anomalies", {}) or {})
+
     def count(self) -> int:
         return len(self.chunks)
 
+    def doc_ids_for_relpath(self, relpath: str) -> list[str]:
+        """相对路径 -> 全部 doc_id。评测金标靠它把 (relpath, index) 解析成 chunk_id。"""
+        return [
+            doc_id
+            for doc_id, doc in self.documents.items()
+            if doc.get("relpath") == relpath
+        ]
+
     def doc_id_for_relpath(self, relpath: str) -> str | None:
-        """相对路径 -> doc_id。评测金标靠它把 (relpath, index) 解析成 chunk_id。"""
-        for doc_id, doc in self.documents.items():
-            if doc.get("relpath") == relpath:
-                return doc_id
-        return None
+        """相对路径 -> 唯一 doc_id。
+
+        命中多条时**显式报错**而不是返回第一条：relpath 是金标反查 chunk 的
+        唯一坐标，返回第一条等于把金标静默解析到别的文档上 —— 那会让评测
+        数字错得没有征兆。索引侧已在入库时挡住重复 relpath，这里是读侧的兜底。
+        """
+        doc_ids = self.doc_ids_for_relpath(relpath)
+        if not doc_ids:
+            return None
+        if len(doc_ids) > 1:
+            raise IngestError(
+                f"relpath {relpath!r} 对应多个 doc_id: {', '.join(sorted(doc_ids))}；"
+                "索引存在歧义，请重新入库"
+            )
+        return doc_ids[0]
 
     def chunks_by_relpath(self, relpath: str) -> list[Chunk]:
         doc_id = self.doc_id_for_relpath(relpath)

@@ -1,13 +1,15 @@
 #!/usr/bin/env python
 """RAG 摄取流水线（scripts/ingest.py + src/rag/pipeline.py）的入口级验收。
 
-验收分四层，全部使用**真实进程**跑 ``scripts/ingest.py``，以退出码为准：
+验收分五层，全部使用**真实进程**跑 ``scripts/ingest.py``，以退出码为准：
 
     A. 参数与语料校验：目录不存在 / 路径不是目录 / 索引目录落在语料内 → 退出码 2
     B. 落盘契约：current.json、chunks.jsonl、index_meta.json、manifest.json 齐备，
         向量库条目数与 chunk 数一致，BM25 由 chunks.jsonl 重建
     C. 幂等与增量：重复入库不重算、内容变更进 updated、文档删除进 removed
     D. 版本化与重建：配置变化换目录、旧版本可回滚、--prune 清理旧目录、--dry-run 不写盘
+    E. 语料异常显式上报：软链文件 / 软链目录 / 别名 / 重复内容各自归类，
+        relpath 与源文件一一对应（同一 relpath 不得承载两份文档）
 
 退出码：0 全部通过；1 存在失败项。
 """
@@ -272,6 +274,94 @@ def main() -> int:
             and current_pointer(index_root) == pointer_before
             and (index_dirs(index_root)[0] / "chunks.jsonl").read_bytes() == chunks_before,
             f"dirs={len(index_dirs(index_root))}",
+        )
+
+        # ---------- F. 语料异常显式上报 ----------
+        sym_corpus = tmp / "sym_corpus"
+        sym_index_root = tmp / "sym_db"
+        (sym_corpus / "real").mkdir(parents=True)
+        (sym_corpus / "real" / "guide.md").write_text(
+            "# 指南\n\n这是软链指向的真实文件内容。\n", encoding="utf-8"
+        )
+        (sym_corpus / "links").mkdir()
+        (sym_corpus / "links" / "guide.md").symlink_to(sym_corpus / "real" / "guide.md")
+        (sym_corpus / "dup.md").write_text(
+            "# 重复\n\n这份内容与另一份文件逐字节相同。\n", encoding="utf-8"
+        )
+        (sym_corpus / "dup2.md").write_text(
+            "# 重复\n\n这份内容与另一份文件逐字节相同。\n", encoding="utf-8"
+        )
+
+        code, sym_report, out = run_ingest(sym_corpus, sym_index_root)
+        check("F1 含软链的语料入库退出码为 0", code == 0, out.strip()[-200:])
+        if not check("F2 含软链的语料返回机器可读报告", sym_report is not None):
+            return 1
+
+        sym_links = [item.get("relpath") for item in sym_report.get("symlinked_files", [])]
+        check("F3 软链文件被显式上报", sym_links == ["links/guide.md"], str(sym_links))
+
+        sym_manifest = json.loads(
+            (index_dirs(sym_index_root)[0] / "manifest.json").read_text(encoding="utf-8")
+        )
+        sym_relpaths = [doc["relpath"] for doc in sym_manifest["documents"].values()]
+        check(
+            "F4 软链与目标算出不同 relpath（词法而非 resolve）",
+            "links/guide.md" in sym_relpaths and "real/guide.md" in sym_relpaths,
+            str(sorted(sym_relpaths)),
+        )
+        check(
+            "F5 relpath 与文档一一对应，无同路径承载两份文档",
+            len(sym_relpaths) == len(set(sym_relpaths)) == len(sym_manifest["documents"]),
+            f"relpaths={len(sym_relpaths)} docs={len(sym_manifest['documents'])}",
+        )
+        check(
+            "F6 软链与其目标归为别名组",
+            ["links/guide.md", "real/guide.md"] in sym_report.get("alias_groups", []),
+            str(sym_report.get("alias_groups")),
+        )
+        check(
+            "F7 内容相同但物理文件不同归为重复内容组",
+            ["dup.md", "dup2.md"] in sym_report.get("duplicate_groups", []),
+            str(sym_report.get("duplicate_groups")),
+        )
+        check(
+            "F8 manifest 落盘 anomalies 段",
+            set(sym_manifest.get("anomalies", {})) == {
+                "symlinked_files",
+                "symlinked_dirs",
+                "alias_groups",
+                "duplicate_groups",
+            },
+            str(sorted(sym_manifest.get("anomalies", {}))),
+        )
+
+        sym_bundle = open_index(index_root=sym_index_root, profile="product")
+        check(
+            "F9 每个 relpath 只对应一个 doc_id（无歧义）",
+            all(len(sym_bundle.doc_ids_for_relpath(rel)) == 1 for rel in set(sym_relpaths)),
+        )
+
+        # 软链目录：os.walk 不跟随，里面的文件根本没进索引 —— 必须显式告知
+        dir_corpus = tmp / "dir_corpus"
+        dir_index_root = tmp / "dir_db"
+        (dir_corpus / "real").mkdir(parents=True)
+        (dir_corpus / "real" / "inside.md").write_text(
+            "# 目录内文件\n\n这份内容通过软链目录进入语料。\n", encoding="utf-8"
+        )
+        (dir_corpus / "linked_dir").symlink_to(dir_corpus / "real", target_is_directory=True)
+
+        code, dir_report, out = run_ingest(dir_corpus, dir_index_root)
+        check("F10 含软链目录的语料入库退出码为 0", code == 0, out.strip()[-200:])
+        dir_syms = [item.get("relpath") for item in (dir_report or {}).get("symlinked_dirs", [])]
+        check("F11 软链目录被显式上报", dir_syms == ["linked_dir"], str(dir_syms))
+        dir_manifest = json.loads(
+            (index_dirs(dir_index_root)[0] / "manifest.json").read_text(encoding="utf-8")
+        )
+        dir_relpaths = [doc["relpath"] for doc in dir_manifest["documents"].values()]
+        check(
+            "F12 软链目录内容未进索引，但真实目录内容进了索引",
+            "real/inside.md" in dir_relpaths and "linked_dir/inside.md" not in dir_relpaths,
+            str(sorted(dir_relpaths)),
         )
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

@@ -16,6 +16,11 @@ class LoadResult:
     documents: list[Document]
     invalid_paths: list[str]
     skipped: list[tuple[str, str]]   # (path, reason)
+    # 软链信息：(绝对路径, os.readlink 读到的原始目标)
+    # 软链文件会被正常索引；软链目录的内容不会被索引（os.walk 默认不跟随软链目录），
+    # 必须显式上报，不能让"内容被静默丢弃"这件事只存在于调用方的记忆里。
+    symlinked_files: list[tuple[str, str]] = field(default_factory=list)
+    symlinked_dirs: list[tuple[str, str]] = field(default_factory=list)
 
 
 

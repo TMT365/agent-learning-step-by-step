@@ -3,7 +3,7 @@
 """
 import hashlib
 import os.path
-from typing import Callable, Iterator, Union
+from typing import Callable, Iterator, NamedTuple, Union
 from .types import Document, LoadResult
 from .errors import BinaryFileError, EncryptedPDFError
 import time, re
@@ -16,6 +16,16 @@ from docx.text.paragraph import Paragraph
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 _LATIN_RE = re.compile(r"[A-Za-z0-9]+")
+
+
+class _PathCheck(NamedTuple):
+    """路径检查结果。软链单独成列，便于上层做异常上报。"""
+
+    valid: list[str]
+    invalid: list[str]
+    symlinked_files: list[tuple[str, str]]
+    symlinked_dirs: list[tuple[str, str]]
+
 
 class DocumentLoader:
     """
@@ -71,7 +81,9 @@ class DocumentLoader:
             local_paths.append(path)
         local_paths.extend(paths or [])
 
-        validate_paths, invalidate_paths = DocumentLoader._check_paths(local_paths)
+        check = DocumentLoader._check_paths(local_paths)
+        validate_paths = check.valid
+        invalidate_paths = check.invalid
 
         skipped_paths: list[tuple[str, str]] = []
         documents: list[Document]= []
@@ -99,7 +111,7 @@ class DocumentLoader:
                 metadata={
                     "type": doc_type,
                     "source": p,
-                    "update_at": os.path.getmtime(p),   # 这里其实还可以继续划分，atime, ctime
+                    "updated_at": os.path.getmtime(p),   # 这里其实还可以继续划分，atime, ctime
                     "word_counts": word_counts
                 },
             )
@@ -109,46 +121,83 @@ class DocumentLoader:
         return LoadResult(
             documents=documents,
             invalid_paths=invalidate_paths,
-            skipped=skipped_paths
+            skipped=skipped_paths,
+            symlinked_files=check.symlinked_files,
+            symlinked_dirs=check.symlinked_dirs,
         )
 
     @staticmethod
-    def _check_paths(paths: list[str]) -> tuple[list[str], list[str]]:
+    def _read_link_target(path: str) -> str:
+        """读取软链目标；读不到时返回空串，不能因为读不到目标就中断整批加载。"""
+        try:
+            return os.readlink(path)
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _check_paths(paths: list[str]) -> _PathCheck:
         """
         检查用户输入的路径那些是正确的，对输入的列表进行分类。返回一个元组, 包括【
             - 合法且存在的路径
             - 不合法或是不存在的路径
+            - 软链文件 (路径, 软链目标)
+            - 软链目录 (路径, 软链目标)
         】返回的路径都已经是绝对路径了，这里自动将用户传入的相对路径自动转换和文件夹自动展开
         
         ----
         :param paths: 待处理的路径集合
-        :return: tuple[list[str],list[str]] (正确路径集合，错误路径集合)
+        :return: :class:`_PathCheck`
         """
         if not paths:
-            return [], []
+            return _PathCheck([], [], [], [])
 
         validate_paths: list[str] = []
         invalidate_paths: list[str] = []
+        symlinked_files: list[tuple[str, str]] = []
+        symlinked_dirs: list[tuple[str, str]] = []
 
         for p in paths:
             if not os.path.isabs(p):
                 p = os.path.abspath(p)
+
+            # 软链目录：os.walk 默认 followlinks=False，不会递归进去，
+            # 里面的文件既不会被索引也不会出现在结果里 —— 记下来交给上层上报。
+            if os.path.islink(p) and os.path.isdir(p):
+                symlinked_dirs.append((p, DocumentLoader._read_link_target(p)))
+            elif os.path.islink(p) and os.path.isfile(p):
+                symlinked_files.append((p, DocumentLoader._read_link_target(p)))
 
             if os.path.isfile(p):
                 validate_paths.append(p)
             elif os.path.isdir(p):
                 try:
                     # 递归展开目录，子目录里的文件同样算合法路径
-                    for root, _dirs, files in os.walk(p):
+                    for root, dirs, files in os.walk(p):
+                        for name in dirs:
+                            full = os.path.join(root, name)
+                            if os.path.islink(full):
+                                symlinked_dirs.append(
+                                    (full, DocumentLoader._read_link_target(full))
+                                )
                         for name in files:
-                            validate_paths.append(os.path.join(root, name))
+                            full = os.path.join(root, name)
+                            if os.path.islink(full):
+                                symlinked_files.append(
+                                    (full, DocumentLoader._read_link_target(full))
+                                )
+                            validate_paths.append(full)
                 except OSError:
                     invalidate_paths.append(p)
             else:
                 invalidate_paths.append(p)
 
         # 同一文件以相对/绝对路径重复传入时只保留一次（保序去重）
-        return list(dict.fromkeys(validate_paths)), list(dict.fromkeys(invalidate_paths))
+        return _PathCheck(
+            valid=list(dict.fromkeys(validate_paths)),
+            invalid=list(dict.fromkeys(invalidate_paths)),
+            symlinked_files=list(dict.fromkeys(symlinked_files)),
+            symlinked_dirs=list(dict.fromkeys(symlinked_dirs)),
+        )
 
     @staticmethod
     def _normalize_text(raw: str) -> str:

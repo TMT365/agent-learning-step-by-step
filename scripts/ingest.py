@@ -42,6 +42,7 @@ from src.rag.pipeline import (  # noqa: E402
     DEFAULT_PROFILE,
     IngestOptions,
     build_index,
+    IngestReport,
 )
 
 
@@ -119,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _print_report(report) -> None:
+def _print_report(report:IngestReport) -> None:
     print("=== RAG 入库报告 ===")
     print(f"语料目录   : {report.corpus_root}")
     print(f"profile    : {report.profile}")
@@ -161,6 +162,30 @@ def _print_report(report) -> None:
         print(f"非法路径   : {len(report.invalid_paths)}")
         for path in report.invalid_paths[:20]:
             print(f"  [非法] {path}")
+    if report.symlinked_files:
+        print(f"软链文件   : {len(report.symlinked_files)}")
+        for item in report.symlinked_files[:20]:
+            print(f"  [软链文件] {item.get('relpath', '')} -> {item.get('target', '')}")
+        if len(report.symlinked_files) > 20:
+            print(f"  [软链文件] ... 其余 {len(report.symlinked_files) - 20} 条省略")
+    if report.symlinked_dirs:
+        print(f"软链目录   : {len(report.symlinked_dirs)}")
+        for item in report.symlinked_dirs[:20]:
+            print(f"  [软链目录] {item.get('relpath', '')} -> {item.get('target', '')}")
+        if len(report.symlinked_dirs) > 20:
+            print(f"  [软链目录] ... 其余 {len(report.symlinked_dirs) - 20} 条省略")
+    if report.alias_groups:
+        print(f"别名组     : {len(report.alias_groups)}")
+        for group in report.alias_groups[:20]:
+            print(f"  [同一文件] {' , '.join(group)}")
+        if len(report.alias_groups) > 20:
+            print(f"  [同一文件] ... 其余 {len(report.alias_groups) - 20} 组省略")
+    if report.duplicate_groups:
+        print(f"重复内容   : {len(report.duplicate_groups)}")
+        for group in report.duplicate_groups[:20]:
+            print(f"  [内容相同] {' , '.join(group)}")
+        if len(report.duplicate_groups) > 20:
+            print(f"  [内容相同] ... 其余 {len(report.duplicate_groups) - 20} 组省略")
     if report.pruned_dirs:
         print(f"已清理旧索引: {', '.join(report.pruned_dirs)}")
     print(f"耗时       : {report.elapsed_ms:.0f} ms")

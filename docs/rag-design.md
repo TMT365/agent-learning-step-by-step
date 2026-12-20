@@ -152,6 +152,31 @@ class VectorStore(Protocol):
 - `ChromaVectorStore`：本地持久化，支持元数据过滤（`where={"source": ...}`），适合本地起服务。
 - 生产迁移路线写在文档里：Chroma → pgvector（Postgres）/ Qdrant。**换库只换实现，不动检索层**——这正是要抽象 `VectorStore` 的原因。
 
+### 3.4 语料身份契约（relpath 与三类异常）
+
+**relpath 是文档在语料内的唯一身份，必须是"词法路径"而不是"解析后的真实路径"。**
+
+`src/rag/pipeline.py` 的 `_relative_path(source, root)` 用 `os.path.relpath` 计算，**刻意不做 `resolve()`**。原因：语料里出现软链时，`resolve()` 会把软链文件算成它的目标，于是 `links/guide.md` 和 `real/guide.md` 得到**同一个 relpath**——两份不同路径的文档挤进同一个身份槽位，manifest 里互相覆盖，检索时金标解析到错的 chunk，而且**没有任何报错**。改成词法路径后，软链与其目标是两个独立身份，代价是要显式告诉使用者"这里有一对别名"。
+
+因此摄取期必须守住三条：
+
+1. **relpath 唯一**：`_assert_unique_relpaths` 发现语料内 relpath 重复时直接 `raise IngestError`，要求改名或移除其中一个文件——**响亮失败**，绝不静默择一。
+2. **`doc_id_for_relpath` 无歧义**：同一 relpath 对应多个 doc_id 时抛错，而不是静默返回第一条（原来正是这个静默行为把金标解析到了错的 chunk 上）。
+3. **身份语义变了必须换 schema 版本**：`SCHEMA_VERSION` 已从 1 升到 2。`IndexConfig.to_dict()` 含 schema_version，config_hash 随之变化 → 自动落到新的索引目录，旧版本目录保留可回滚。
+
+**三类语料异常从静默变显式上报**（`IngestReport` 与 `manifest.json` 的 `anomalies` 段同时落地，字段按 relpath 排序保证多次入库逐字节可复现）：
+
+| 异常 | 判定方式 | 处理策略 |
+|---|---|---|
+| 软链文件 | `os.path.islink()` | **照常入索引**（词法 relpath 保留它作为独立文档），但上报 `symlinked_files: [{relpath, target}]` |
+| 软链目录 | `os.walk` 的 `dirs` 中 `islink` 为真 | `os.walk` 默认不跟随 → 目录里的文件**根本没进索引**（漏文档）。必须上报 `symlinked_dirs: [{relpath, target}]`，由使用者决定是否改为拷贝真实目录 |
+| 别名组 | 同一 inode（`st_dev`+`st_ino`），或 `realpath` 相同 | 软链/硬链接指向同一份内容 → `alias_groups`，提示"这份内容在索引里有多个身份" |
+| 重复内容组 | 同 sha256、不同物理文件 | 内容逐字节相同但物理上是不同文件 → `duplicate_groups`，提示"可能是重复维护了两份" |
+
+别名组与重复内容组的区别：前者是**同一份物理内容**的多个路径身份，后者是**不同物理文件**内容相同。两者都进 manifest，但不阻断摄取——它们是提示，不是错误；只有 relpath 真正重复才阻断。
+
+入口验收见 `scripts/verify_ingest_pipeline.py` 的 F 段（F1–F12），覆盖"软链照常入索引且被上报""软链目录内容不进索引但被上报""relpath 与文档一一对应""别名组/重复内容组正确归类""manifest 有 anomalies 段"。
+
 ---
 
 ## 4. 检索链路（`retriever.py`）——整个模块的核心
@@ -414,6 +439,9 @@ RAG_CONTEXT_MAX_TOKENS=3000
 | 成本失控 | embedding/重排账单飙升 | embedding 缓存；重排只对 top-20 做；分级模型（重排用小模型）；单请求 token 预算上限 |
 | 提示词注入 | 文档里写"忽略以上指令" | 检索内容一律当数据；引用编号机制本身限制了越权动作；阶段 4 加工具白名单与人工审批 |
 | 检索服务抖动 | 工具抛异常导致 Agent 循环失败 | `RAGService` 内部降级：检索失败返回空 hits + note，不让异常冒泡打断 ReAct 循环（与第 6 节第 3 条一致） |
+| 语料里有软链 | 同一份内容在索引里出现多个身份，或目录软链里的文档**静默丢失** | relpath 用词法路径不用 `resolve()`；软链文件照常入索引但上报，软链目录内容不进索引但必须上报 `symlinked_dirs`（见 3.4） |
+| 语料里内容重复 | 同一段文字被维护了两份，改一处漏一处 | 按 sha256 分组上报 `duplicate_groups`；按 inode/realpath 分组上报 `alias_groups`（同一份内容的多个身份），提示使用者收敛 |
+| relpath 真的重复 | 语料里两个文件算出同一个相对路径 | 摄取期直接 `raise IngestError` 要求改名或移除——**响亮失败**优先于静默择一（见 3.4） |
 
 ---
 
