@@ -24,7 +24,9 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT))
+# 更稳健的写法：先检查避免重复插入
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
 
 INGEST = REPO_ROOT / "scripts" / "ingest.py"
 
