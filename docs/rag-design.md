@@ -162,7 +162,8 @@ class VectorStore(Protocol):
 
 1. **relpath 唯一**：`_assert_unique_relpaths` 发现语料内 relpath 重复时直接 `raise IngestError`，要求改名或移除其中一个文件——**响亮失败**，绝不静默择一。
 2. **`doc_id_for_relpath` 无歧义**：同一 relpath 对应多个 doc_id 时抛错，而不是静默返回第一条（原来正是这个静默行为把金标解析到了错的 chunk 上）。
-3. **身份语义变了必须换 schema 版本**：`SCHEMA_VERSION` 已从 1 升到 2。`IndexConfig.to_dict()` 含 schema_version，config_hash 随之变化 → 自动落到新的索引目录，旧版本目录保留可回滚。
+3. **身份语义变了必须换 schema 版本**：`SCHEMA_VERSION` 现为 3（v1→v2 修 relpath，v2→v3 修 doc_id，见下条）。`IndexConfig.to_dict()` 含 schema_version，config_hash 随之变化 → 自动落到新的索引目录，旧版本目录保留可回滚。
+4. **doc_id 由 relpath 的摘要派生，不含绝对路径**：`DocumentLoader.load(..., root=语料根)` 与 `_relative_path` 共用 `loader.py` 的 `lexical_relpath`，`doc_id = slug(relpath) + "_" + sha256(relpath)[:12]`，`chunk_id = f"{doc_id}::{index}"`。旧 doc_id 嵌绝对路径，换机器或换目录（相对布局不变）后 `(relpath, index)` 金标还在，chunk_id 却永远对不上；现在 doc_id / chunk_id 跨目录可移植。`v2→v3` 的 `(relpath, index)` 与 chunk 文本一一不变，只是 id 重派生。
 
 **三类语料异常从静默变显式上报**（`IngestReport` 与 `manifest.json` 的 `anomalies` 段同时落地，字段按 relpath 排序保证多次入库逐字节可复现）：
 

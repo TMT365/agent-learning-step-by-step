@@ -42,15 +42,18 @@ from .bm25 import BM25Index
 from .chunker import Chunker
 from .embedder import BGE_QUERY_PREFIX, DEFAULT_BGE_MODEL, BgeEmbedder, HashEmbedder
 from .errors import IngestError
-from .loader import DocumentLoader
+from .loader import DocumentLoader, lexical_relpath
 from .store import ChromaDBVectorStore, FaissVectorStore
 from .tokenizer import default_tokenizer
 from .types import Chunk, ScoredChunk
 
 #: v2: relpath 改为词法计算（不再解析软链），manifest 新增 anomalies 段。
-#: relpath 的语义变了就必须换版本号 —— 否则旧索引与新索引的 relpath 含义不同，
-#: 同一个 (relpath, index) 会解析到不同的 chunk。
-SCHEMA_VERSION = 2
+#: v3: doc_id 改为相对语料根的 relpath 摘要（不再含绝对路径），换机器/换目录
+#:     （相对布局不变）doc_id 保持不变。v2 的 doc_id 与 chunk_id 里嵌着绝对路径，
+#:     新机器上旧金标里的 chunk_id 永远对不上；语义变了必须换版本号 →
+#:     新索引目录，旧索引保留可回滚。
+#:     同一个 (relpath, index) 在新旧版本下会解析到同一个 chunk（chunk_id 变了）。
+SCHEMA_VERSION = 3
 
 DEFAULT_INDEX_ROOT = "db/rag"
 DEFAULT_PROFILE = "product"
@@ -141,21 +144,19 @@ def _file_sha256(path: str) -> str:
 def _relative_path(source: str, root: Path) -> str:
     """相对语料根的 POSIX 路径；语料外的路径退化成文件名。
 
-    刻意**不做** realpath/resolve：resolve 会把软链解析成它的目标，
-    于是语料里 `links/guide.md -> real/guide.md` 与 `real/guide.md`
-    算出同一个 relpath，manifest 里出现两条同路径记录，
-    按 (relpath, index) 反查 chunk 时只能命中其中一条 —— 金标评测会静默错配。
-    这里只做**词法**相对化：软链与它的目标是两条独立语料条目，
-    它们的关系由 anomalies 段的 alias_groups 显式记录。
+    与 loader 派生 doc_id 用的是同一个 lexical_relpath（**词法**相对化，
+    不解析软链），保证 manifest 的 relpath 与 doc_id 的输入是同一个坐标：
+    软链 links/guide.md 与它的目标 real/guide.md 是两条独立语料条目，
+    关系由 anomalies 段的 alias_groups 显式记录。
     """
     try:
-        rel = os.path.relpath(os.path.abspath(source), os.path.abspath(root))
+        rel = lexical_relpath(source, str(root))
     except (ValueError, OSError):
         return Path(source).name
-    if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+    if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + "/"):
         # 词法上就落在语料根之外（正常扫描不会发生，属于兜底）
         return Path(source).name
-    return Path(rel).as_posix()
+    return rel
 
 
 def _chunk_sort_key(chunk: Chunk) -> tuple[str, int]:
@@ -508,7 +509,8 @@ class _CorpusScan:
 
 def _scan_corpus(corpus: Path) -> _CorpusScan:
     """扫描语料目录，返回文档条目、跳过原因、非法路径与软链清单。"""
-    result = DocumentLoader.load(path=str(corpus))
+    # 显式传语料根：doc_id 由相对它的词法 relpath 派生，不再嵌绝对路径。
+    result = DocumentLoader.load(path=str(corpus), root=str(corpus))
     entries: list[dict[str, Any]] = []
     for doc in result.documents:
         source = str(doc.metadata.get("source") or "")

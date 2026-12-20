@@ -27,6 +27,18 @@ class _PathCheck(NamedTuple):
     symlinked_dirs: list[tuple[str, str]]
 
 
+def lexical_relpath(source: str, root: str) -> str:
+    """相对语料根 ``root`` 的词法 POSIX 路径（**不解析**软链）。
+
+    用 ``os.path.relpath`` 而不是 ``Path.resolve()``：resolve 会把
+    links/guide.md 解析成它指向的 real/guide.md，两个条目就会算出同一个
+    relpath（金标反查会静默错配）。这里只按字面路径求相对，软链文件保留
+    自己的身份；它与目标文件的关系（alias）由摄取期按 (st_dev, st_ino) 上报。
+    """
+    rel = os.path.relpath(os.path.abspath(source), os.path.abspath(root))
+    return rel.replace(os.sep, "/")
+
+
 class DocumentLoader:
     """
     统一的文档加载模块，用户提供文件所在的路径列表，或是文件夹的路径集合。该模块会自动去寻找每个合法路径下的文件，
@@ -34,13 +46,19 @@ class DocumentLoader:
     """
 
     @staticmethod
-    def _make_doc_id(path: str) -> str:
-        """由绝对路径生成稳定且唯一的 doc_id。"""
-        absolute_path = os.path.abspath(path)
-        # 只做可读 slug 会因去掉扩展名/非单词字符发生碰撞（如 guide.md 与 guide.txt），
-        # 追加完整路径（含后缀）的哈希，保证不同文件不会共用 doc_id。
-        slug = re.sub(r"[^\w\-]+", "_", absolute_path).strip("_") or "doc"
-        digest = hashlib.sha256(absolute_path.encode("utf-8")).hexdigest()[:12]
+    def _make_doc_id(path: str, root: str | None = None) -> str:
+        """由相对语料根的词法 relpath 生成稳定且唯一的 doc_id。
+
+        relpath 相对 ``root``（缺省为当前工作目录）计算，**不含绝对路径**：
+        语料整体搬家或换机器（相对布局不变）时 doc_id 不变，
+        (relpath, index) 金标可以直接跟到新机器的新索引上。
+        只做可读 slug 会因去掉扩展名/非单词字符碰撞（如 guide.md 与 guide.txt），
+        因此追加 relpath 的哈希。
+        """
+        base = root if root is not None else os.getcwd()
+        relpath = lexical_relpath(path, base)
+        slug = re.sub(r"[^\w\-]+", "_", relpath).strip("_") or "doc"
+        digest = hashlib.sha256(relpath.encode("utf-8")).hexdigest()[:12]
         return f"{slug}_{digest}"
 
     @staticmethod
@@ -64,7 +82,11 @@ class DocumentLoader:
         return len(_CJK_RE.findall(text)) + len(_LATIN_RE.findall(text))
 
     @staticmethod
-    def load(path: str = "", paths: list[str] | None = None) -> LoadResult:
+    def load(
+        path: str = "",
+        paths: list[str] | None = None,
+        root: str | None = None,
+    ) -> LoadResult:
         """
         统一的加载文件入口
 
@@ -72,6 +94,8 @@ class DocumentLoader:
         Args:
             path (str): 文件路径，默认为 ``""``
             paths (list[str]): 文件路径集合，默认是 ``None``
+            root (str | None): 语料根目录；doc_id 由相对它的词法 relpath 摘要派生，
+                缺省为当前工作目录。整批文件应使用同一个 root（摄取流水线传语料根）。
 
         Returns:
             ``LoadResult``: 装的 ``Document`` 列表、不合法路径和跳过文件
@@ -106,7 +130,7 @@ class DocumentLoader:
             doc_type = suffix  # 不去掉点
             word_counts = DocumentLoader._count_words(content)
             template = Document(
-                doc_id=DocumentLoader._make_doc_id(p),
+                doc_id=DocumentLoader._make_doc_id(p, root),
                 text=content,
                 metadata={
                     "type": doc_type,

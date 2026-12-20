@@ -219,12 +219,12 @@ def test_normal_index_has_no_ambiguous_relpath(tmp_path):
 
 
 # ------------------------------------------------------------------ 报告与落盘契约
-def test_manifest_has_anomalies_section_and_schema_v2(tmp_path):
+def test_manifest_has_anomalies_section_and_schema_v3(tmp_path):
     corpus = make_corpus(tmp_path)
     report = build_index(str(corpus), make_options(tmp_path), token_counter=char_counter)
     manifest = manifest_of(tmp_path, report)
 
-    assert SCHEMA_VERSION == 2
+    assert SCHEMA_VERSION == 3
     assert manifest["schema_version"] == SCHEMA_VERSION
     assert set(manifest["anomalies"]) == {
         "symlinked_files",

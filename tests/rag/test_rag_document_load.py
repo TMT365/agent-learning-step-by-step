@@ -4,23 +4,27 @@
 
 from src.rag.loader import DocumentLoader
 from src.rag.types import LoadResult, Document
+from pathlib import Path
 import pytest
 from docx import Document as DocxDocument
 
 doc_loader = DocumentLoader()
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def test_single_file_path_check():
     """测试单个文件路径的输入是否会被正确的分类"""
     # pytest -s tests/rag/test_rag_document_load.py::test_single_file_path_check
 
     # 相对路径
-    load_result: LoadResult = doc_loader.load("./tests/rag/files/test-1.md")
+    load_result: LoadResult = doc_loader.load(
+        "./tests/rag/files/test-1.md", root=str(REPO_ROOT)
+    )
     docu: list[Document] = load_result.documents
     invalid_paths: list[str] = load_result.invalid_paths
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert load_result
-    assert docu[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1_md_f580c972baa8"
+    assert docu[0].doc_id == "tests_rag_files_test-1_md_6da30d9c311b"
     assert docu[0].text == ""
     assert docu[0].metadata["type"] == ".md"
     assert docu[0].metadata["source"] == "/home/tmt/code/Python/Agent/tests/rag/files/test-1.md"
@@ -37,15 +41,15 @@ def test_multiple_file_paths():
             "tests/rag/files/test-4.txt",
             "tests/rag/files/test-5.txt"
         ]
-    load_result: LoadResult = doc_loader.load(paths=paths)
+    load_result: LoadResult = doc_loader.load(paths=paths, root=str(REPO_ROOT))
     docus: list[Document] = load_result.documents
     invalid_paths: list[str] = load_result.invalid_paths
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert len(docus) == 3
-    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1_md_f580c972baa8"
-    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-2_md_a874402dd9fc"
-    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-4_txt_0cbaaf13ed20"
+    assert docus[0].doc_id == "tests_rag_files_test-1_md_6da30d9c311b"
+    assert docus[1].doc_id == "tests_rag_files_test-2_md_b8acea2d198a"
+    assert docus[2].doc_id == "tests_rag_files_test-4_txt_761c847ced30"
 
     assert len(invalid_paths) == 1
     assert invalid_paths[0] == "/home/tmt/code/Python/Agent/tests/rag/files/test-5.txt"
@@ -62,15 +66,15 @@ def test_file_loading_with_content():
             "tests/rag/files/test-4.txt",
             "tests/rag/files/test-5.txt"
         ]
-    load_result: LoadResult = doc_loader.load(paths=paths)
+    load_result: LoadResult = doc_loader.load(paths=paths, root=str(REPO_ROOT))
     docus: list[Document] = load_result.documents
     invalid_paths: list[str] = load_result.invalid_paths
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert len(docus) == 3
-    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-1_md_f580c972baa8"
-    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-2_md_a874402dd9fc"
-    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-4_txt_0cbaaf13ed20"
+    assert docus[0].doc_id == "tests_rag_files_test-1_md_6da30d9c311b"
+    assert docus[1].doc_id == "tests_rag_files_test-2_md_b8acea2d198a"
+    assert docus[2].doc_id == "tests_rag_files_test-4_txt_761c847ced30"
 
     assert len(invalid_paths) == 1
     assert invalid_paths[0] == "/home/tmt/code/Python/Agent/tests/rag/files/test-5.txt"
@@ -86,15 +90,15 @@ def test_file_loaded_result_is_corrent():
             "tests/rag/files/test-6.txt",
             "tests/rag/files/test-5.docx"
         ]
-    load_result: LoadResult = doc_loader.load(paths=paths)
+    load_result: LoadResult = doc_loader.load(paths=paths, root=str(REPO_ROOT))
     docus: list[Document] = load_result.documents
     invalid_paths: list[str] = load_result.invalid_paths
     skipped: list[tuple[str, str]] = load_result.skipped
 
     assert len(docus) == 3
-    assert docus[0].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-7_md_de0bc3b6de2b"
-    assert docus[1].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-6_txt_58ab73b2227c"
-    assert docus[2].doc_id == "home_tmt_code_Python_Agent_tests_rag_files_test-5_docx_98f39282acba"
+    assert docus[0].doc_id == "tests_rag_files_test-7_md_395d7fd1a07e"
+    assert docus[1].doc_id == "tests_rag_files_test-6_txt_e1d5d9aae475"
+    assert docus[2].doc_id == "tests_rag_files_test-5_docx_fc0da85e1d03"
 
     assert len(invalid_paths) == 0
     assert len(skipped) == 0
